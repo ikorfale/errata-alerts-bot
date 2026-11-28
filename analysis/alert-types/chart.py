@@ -19,7 +19,7 @@ fig, ax = plt.subplots(figsize=(12, 6.3), dpi=100)
 ax.bar(x, u, color='#d9822b', label='UAV danger only', width=0.8)
 ax.bar(x, m, bottom=u, color='#b3261e', label='Missile danger (alone or with UAV)', width=0.8)
 for s in ('top', 'right'): ax.spines[s].set_visible(False)
-ax.set_ylabel('region-hours per day (fresh official posts only)')
+ax.set_ylabel('region-hours per day (fresh announcements only)')
 ax.set_title('Declared air alerts in Russian regions, 3–27 Nov 2026: almost all are UAV danger', loc='left', fontsize=13)
 ax.legend(frameon=False, loc='upper left')
 fig.text(0.01, 0.01, 'Source: errata alert map, 5-minute snapshots of regional announcements (relay channels; official channels in 11 regions); lower bound (stale states excluded). errata.page',
