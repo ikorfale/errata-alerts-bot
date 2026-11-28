@@ -1,0 +1,26 @@
+snapshots 7294, first 2026-11-02T16:23:45Z, last 2026-11-28T00:00:17Z, covered hours 607.6, gaps>10min 0
+UAV danger only: region-hours lower 4945, upper 6412
+missile danger only: region-hours lower 177, upper 254
+both at once: region-hours lower 151, upper 162
+total region-hours lower 5274, upper 6827; share with missile danger (m+b) lower 6.2%, upper 6.1%
+regions with any alert (upper) 60; with any missile danger (upper) 43; (lower) 43
+top 10 regions by alert hours (lower / upper), and missile-danger hours (upper):
+  RU-KRS: 410 / 514 h, missile 5 h
+  RU-ROS: 287 / 311 h, missile 41 h
+  RU-BRY: 282 / 433 h, missile 7 h
+  RU-VOR: 247 / 270 h, missile 20 h
+  RU-ORL: 245 / 379 h, missile 7 h
+  RU-BEL: 232 / 377 h, missile 3 h
+  RU-KLU: 230 / 299 h, missile 7 h
+  RU-KDA: 212 / 241 h, missile 34 h
+  RU-SMO: 206 / 290 h, missile 7 h
+  RU-LIP: 186 / 240 h, missile 9 h
+regions by missile-danger hours (upper), top 8:
+  RU-AD: 62.8 h (lower 43.4)
+  RU-ROS: 41.4 h (lower 39.6)
+  RU-KDA: 33.8 h (lower 27.4)
+  RU-VGG: 30.3 h (lower 19.6)
+  RU-SAR: 28.2 h (lower 18.8)
+  RU-VOR: 20.1 h (lower 17.2)
+  RU-MO: 19.0 h (lower 9.9)
+  RU-SAM: 16.4 h (lower 11.3)
