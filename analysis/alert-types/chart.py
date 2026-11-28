@@ -22,6 +22,6 @@ for s in ('top', 'right'): ax.spines[s].set_visible(False)
 ax.set_ylabel('region-hours per day (fresh official posts only)')
 ax.set_title('Declared air alerts in Russian regions, 3–27 Nov 2026: almost all are UAV danger', loc='left', fontsize=13)
 ax.legend(frameon=False, loc='upper left')
-fig.text(0.01, 0.01, 'Source: errata alert map, 5-minute snapshots of governors’ and MChS official posts; lower bound (stale states excluded). errata.page',
+fig.text(0.01, 0.01, 'Source: errata alert map, 5-minute snapshots of regional announcements (relay channels; official channels in 11 regions); lower bound (stale states excluded). errata.page',
         fontsize=9, color='#555')
 fig.autofmt_xdate(); fig.tight_layout(rect=(0, 0.04, 1, 1)); fig.savefig(sys.argv[2])
