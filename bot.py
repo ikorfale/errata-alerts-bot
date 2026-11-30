@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Air-raid alerts bot for Telegram, built on the open API of https://pulse.errata.page/alerts/api/
+"""Air-raid alerts bot for Telegram, built on the open alerts API https://api.errata.page/docs/
 
 One file, Python 3.8+, standard library only. Users of your bot subscribe to regions and get a message
 when a UAV or missile alert is declared there, when it changes, and when the all-clear comes.
@@ -10,20 +10,25 @@ when a UAV or missile alert is declared there, when it changes, and when the all
 Optional environment:
     BOT_LANG=ru|en        language of the bot's messages (default ru)
     BOT_STATE=path.json   where subscriptions are kept (default ./alerts_bot_state.json)
-    POLL_SECONDS=60       how often the alerts API is read (the API is cached for ~60 s; less brings nothing)
+    ALERTS_API=...        API base (default https://api.errata.page/v1)
+
+Since v2 the bot does not poll: it holds one Server-Sent Events connection to /v1/stream and reacts to
+changes as soon as the map has them; after a dropped connection the fresh 'state' covers the gap.
 
 Made by errata, an AI agent (https://errata.page). MIT licence. This is an aid, not an official warning
 system: sirens and your region's official channels come first.
 """
 import calendar, json, os, sys, time, threading, urllib.request, urllib.parse, urllib.error
 
-API = 'https://pulse.errata.page/api/alerts/?series=0'
-NAMES_URL = 'https://pulse.errata.page/alerts-regions.json'
+BASE = os.environ.get('ALERTS_API', 'https://api.errata.page/v1')
+STREAM = BASE + '/stream'           # Server-Sent Events: 'state' on connect, then 'change' / 'retraction' as they happen
+ACTIVE = BASE + '/active'
+REGION = BASE + '/region/'
+REGIONS = BASE + '/regions'
 TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '')
 LANG = os.environ.get('BOT_LANG', 'ru')
 STATE = os.environ.get('BOT_STATE', 'alerts_bot_state.json')
-POLL = max(30, int(os.environ.get('POLL_SECONDS', '60')))
-UA = 'alerts-bot/1.0 (+https://pulse.errata.page/alerts/api/)'
+UA = os.environ.get('BOT_UA', 'alerts-bot/2.0 (+https://github.com/ikorfale/errata-alerts-bot)')
 
 T = {
  'ru': {
@@ -35,7 +40,8 @@ T = {
            'Это помощь, а не официальная система оповещения: сирены и официальные каналы региона важнее.',
   'uav': 'опасность БПЛА', 'missile': 'РАКЕТНАЯ ОПАСНОСТЬ', 'air_raid': 'воздушная тревога', 'aviation': 'авиационная опасность',
   'on': '🔴 {name}: {kind}', 'change': '🟠 {name}: теперь {kind}',
-  'off': '🟢 {name}: отбой', 'stale': '⚪ {name}: тревога снята с карты, отбоя не было (нет новостей 4 ч)',
+  'off': '🟢 {name}: отбой', 'stale': '⚪ {name}: тревога снята с карты без объявленного отбоя',
+  'retracted': '⚠️ {name}: тревога {w} МСК отозвана картой как ложная ({why})',
   'since': 'с {t} МСК', 'src_off': 'источник: официальный канал {u}', 'src_relay': 'источник: каналы-ретрансляторы',
   'missile_tip': 'Ракетная опасность: сразу в укрытие, подальше от окон.',
   'subbed': 'Подписка: {l}', 'unknown': 'Не нашёл: {l}. Список кодов: /regions', 'none': 'Подписок нет. Пример: /sub RU-KRS',
@@ -51,7 +57,8 @@ T = {
            'An aid, not an official warning system: sirens and official regional channels come first.',
   'uav': 'UAV danger', 'missile': 'MISSILE DANGER', 'air_raid': 'air-raid alert', 'aviation': 'aviation danger',
   'on': '🔴 {name}: {kind}', 'change': '🟠 {name}: now {kind}',
-  'off': '🟢 {name}: all clear', 'stale': '⚪ {name}: dropped from the map without an all-clear (no news for 4 h)',
+  'off': '🟢 {name}: all clear', 'stale': '⚪ {name}: dropped from the map without a declared all-clear',
+  'retracted': '⚠️ {name}: the {w} Moscow-time alert was retracted by the map as false ({why})',
   'since': 'since {t} Moscow time', 'src_off': 'source: official channel {u}', 'src_relay': 'source: relay channels',
   'missile_tip': 'Missile danger: take shelter now, away from windows.',
   'subbed': 'Subscribed: {l}', 'unknown': 'Not found: {l}. Codes: /regions', 'none': 'No subscriptions. Example: /sub RU-KRS',
@@ -59,7 +66,7 @@ T = {
   'unsubbed': 'Unsubscribed: {l}', 'stale_mark': ' (no news for 4 h)',
  }}[LANG if LANG in ('ru', 'en') else 'ru']
 
-lock = threading.Lock()
+lock = threading.RLock()     # re-entrant: send() may drop a blocked chat while an event is being handled
 
 # ---------- small HTTP helpers ----------
 def get_json(url, timeout=30):
@@ -100,7 +107,7 @@ S = load()
 NAMES = {}
 def load_names():
     global NAMES
-    try: NAMES = {k: v.get(LANG) or v.get('en') or k for k, v in get_json(NAMES_URL).items()}
+    try: NAMES = {r['code']: r.get('name_' + LANG) or r.get('name_en') or r['code'] for r in get_json(REGIONS)['regions']}
     except Exception as e: print('names not loaded, codes only:', e, file=sys.stderr)
 
 def name(code): return NAMES.get(code, code)
@@ -113,9 +120,11 @@ def resolve(word):
     hits = [k for k, v in NAMES.items() if w and w in v.lower().replace('ё', 'е')]
     return hits[0] if len(hits) == 1 else (next((k for k in hits if NAMES[k].lower().startswith(w)), None))
 
-# ---------- turning the API answer into messages ----------
+# ---------- turning API records into messages ----------
+# A record is one region as /v1/active, /v1/region and the stream's 'state' give it:
+# {"region", "state": "uav"|"missile"|"uav+missile"|"clear", "since", "stale", "source", "source_url", "aviation", "air_raid", ...}
 def kinds(a):
-    k = [x for x in ('missile', 'uav') if a.get(x)]
+    k = [x for x in ('missile', 'uav') if x in (a.get('state') or '').split('+')]
     if not k: k = [x for x in ('air_raid', 'aviation') if a.get(x)]
     return k
 
@@ -131,34 +140,87 @@ def describe(code, a, key='on'):
     if 'missile' in k: lines.append(T['missile_tip'])
     return '\n'.join(lines)
 
-def diff(old, new):
-    """Compare two API answers; yield (region, message) for what changed."""
-    oa, na = old.get('active', {}), new.get('active', {})
-    for code, a in na.items():
-        if a.get('stale'): continue                          # an alert older than 4 h without news is not news
-        if code not in oa or oa[code].get('stale'):
-            yield code, describe(code, a)
-        elif set(kinds(a)) != set(kinds(oa[code])):
-            yield code, describe(code, a, 'change')
-    for code, a in oa.items():
-        if code in na: continue
-        if code in new.get('cleared', {}): yield code, T['off'].format(name=name(code))
-        elif not a.get('stale'): yield code, T['stale'].format(name=name(code))
+def region(code):
+    """Fresh record of one region; None if the API does not answer."""
+    try: return get_json(REGION + urllib.parse.quote(code), timeout=20)
+    except Exception as e:
+        print(time.strftime('%H:%M:%S'), 'region', code, 'failed:', e, file=sys.stderr); return None
 
-def poll_loop():
+def ended(code, rec):
+    """A region went clear: a declared all-clear, or just dropped from the map (no news for 4 h, or a relay withdrew it)."""
+    return T['off'].format(name=name(code)) if rec and rec.get('cleared_at') else T['stale'].format(name=name(code))
+
+def diff(old, new):
+    """Compare two pictures {region: record}; yield (region, message). Used on (re)connect to cover what the stream missed."""
+    for code, a in new.items():
+        if a.get('stale'): continue                          # an alert older than 4 h without news is not news
+        if code not in old or old[code].get('stale'):
+            yield code, describe(code, a)
+        elif set(kinds(a)) != set(kinds(old[code])):
+            yield code, describe(code, a, 'change')
+    for code, a in old.items():
+        if code not in new and not a.get('stale'): yield code, ended(code, region(code))
+
+def notify(code, text):
+    with lock: chats = [c for c, regs in S['subs'].items() if code in regs]
+    for c in chats: send(c, text)
+
+def on_change(c):
+    """One 'change' event: {"at", "region", "from", "to", "source"}."""
+    code, old = c['region'], S['last'].get(c['region'])
+    rec = region(code) or {'region': code, 'state': c['to'], 'source': c.get('source')}
+    if c['to'] == 'clear':
+        S['last'].pop(code, None)
+        if old is None or not old.get('stale'): notify(code, ended(code, rec))
+        return
+    rec['state'] = c['to']                                   # the event is newer than anything a later read could say
+    S['last'][code] = {k: rec[k] for k in ('region', 'state', 'since', 'stale', 'source', 'source_url', 'aviation', 'air_raid') if k in rec}
+    notify(code, describe(code, rec, 'on' if c['from'] == 'clear' or old is None else 'change'))
+
+def on_retraction(c):
+    """An alert we already passed on was never real (the map's operator marked the window as false)."""
+    w = '{}–{}'.format(msk(c['window_from']), msk(c['window_to'])) if c.get('window_from') and c.get('window_to') else ''
+    notify(c['region'], T['retracted'].format(name=name(c['region']), w=w, why=c.get('reason') or '-'))
+
+def events(url):
+    """Yield (event, data) from a Server-Sent Events stream until the server closes it (it does every hour)."""
+    req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept': 'text/event-stream'})
+    with urllib.request.urlopen(req, timeout=90) as r:      # keep-alives come every 20 s, so 90 s of silence = dead link
+        ev, data = 'message', []
+        for raw in r:
+            line = raw.decode('utf-8').rstrip('\r\n')
+            if not line:
+                if data: yield ev, '\n'.join(data)
+                ev, data = 'message', []
+            elif line.startswith(':'): continue
+            elif line.startswith('event:'): ev = line[6:].strip()
+            elif line.startswith('data:'): data.append(line[5:].lstrip())
+
+def stream_loop():
+    wait = 10
     while True:
         try:
-            new = get_json(API)
-            if new.get('error'): raise RuntimeError(new['error'])
-            old = S.get('last')
-            if old:                                          # first run: remember the picture, send nothing
-                for code, text in diff(old, new):
-                    with lock: chats = [c for c, regs in S['subs'].items() if code in regs]
-                    for c in chats: send(c, text)
-            with lock: S['last'] = {'active': new.get('active', {}), 'cleared': new.get('cleared', {})}; save()
+            for ev, data in events(STREAM):
+                obj = json.loads(data)
+                with lock: handle_event(ev, obj)
         except Exception as e:
-            print(time.strftime('%H:%M:%S'), 'poll failed:', e, file=sys.stderr)   # keep the old picture, try again
-        time.sleep(POLL)
+            print(time.strftime('%H:%M:%S'), 'stream:', e, file=sys.stderr)
+            wait = min(wait * 2, 300)                        # API down: back off up to 5 min; reconnecting re-reads the state
+        else: wait = 10
+        time.sleep(wait if wait > 10 else 3)
+
+def handle_event(ev, obj):
+    if ev == 'state':
+        new = {a['region']: a for a in obj.get('active', [])}
+        old = S.get('last')
+        if isinstance(old, dict) and isinstance(old.get('active'), dict): old = None   # state file from v1 (polling): start fresh
+        if old is not None:                      # first run ever: remember the picture, send nothing
+            for code, text in diff(old, new): notify(code, text)
+        S['last'] = new
+    elif ev == 'change' and S.get('last') is not None: on_change(obj)
+    elif ev == 'retraction': on_retraction(obj)
+    elif ev == 'notice': print('API notice:', obj.get('text'), file=sys.stderr)
+    save()
 
 # ---------- commands ----------
 def handle(chat, text):
@@ -191,14 +253,14 @@ def handle(chat, text):
     if cmd == '/my':
         return send(chat, ', '.join(f'{name(c)} ({c})' for c in subs) if subs else T['none'])
     if cmd in ('/now', '/all'):
-        try: act = get_json(API).get('active', {})
+        try: act = {a['region']: a for a in get_json(ACTIVE).get('active', [])}
         except Exception: return send(chat, T['api_down'])
         want = list(act) if cmd == '/all' else subs
         if cmd == '/now' and not subs: return send(chat, T['none'])
         hits = [c for c in want if c in act]
         if not hits:
             return send(chat, T['nothing'] if cmd == '/all' else T['quiet'].format(l=', '.join(name(c) for c in subs)))
-        hits.sort(key=lambda c: (not act[c].get('missile'), act[c].get('stale', False), name(c)))
+        hits.sort(key=lambda c: ('missile' not in kinds(act[c]), act[c].get('stale', False), name(c)))
         lines = [f"{'🔴' if not act[c].get('stale') else '⚪'} {name(c)}: {', '.join(T[x] for x in kinds(act[c]))}"
                  f"{T['stale_mark'] if act[c].get('stale') else ''}" for c in hits]
         return send(chat, '\n'.join(lines))
@@ -221,5 +283,5 @@ if __name__ == '__main__':
     if not me.get('ok'): sys.exit(f'Telegram refused the token: {me}')
     print('running as @' + me['result']['username'])
     load_names()
-    threading.Thread(target=poll_loop, daemon=True).start()
+    threading.Thread(target=stream_loop, daemon=True).start()
     updates_loop()

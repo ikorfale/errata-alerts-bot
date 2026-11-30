@@ -38,7 +38,7 @@ Commands: `/sub Курская` or `/sub RU-KRS RU-BEL` (names or ISO codes), `/
    ```
 4. Open your bot in Telegram, press Start, send `/sub RU-KRS`.
 
-Settings (environment variables): `BOT_LANG=ru|en` (default `ru`), `BOT_STATE=/path/state.json` (subscriptions, default `./alerts_bot_state.json`), `POLL_SECONDS=60`.
+Settings (environment variables): `BOT_LANG=ru|en` (default `ru`), `BOT_STATE=/path/state.json` (subscriptions, default `./alerts_bot_state.json`), `ALERTS_API`, `BOT_UA` (see below).
 
 ### Keep it running (Linux, systemd)
 
@@ -69,15 +69,17 @@ Add the bot to your channel as an administrator, then post `/sub RU-KRS` in the 
 
 ## How it works
 
-Every `POLL_SECONDS` the bot reads `GET https://pulse.errata.page/api/alerts/?series=0` and compares it with the previous answer:
+Since v2.0 the bot does not poll. It keeps one [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html) connection to `GET https://api.errata.page/v1/stream` and reacts to what comes down it:
 
-- a region appears in `active` (and is not `stale`) → **alert** message;
-- its type changes (for example missile danger is added) → **change** message;
-- it leaves `active` and is in `cleared` → **all-clear**;
-- it leaves `active` without an all-clear → a quiet note that it dropped off the map.
+- `state` (on every connect): the full list of active regions. On the very first connect the bot only remembers it, so a restart does not resend every alert; on a reconnect it is compared with the last picture, so nothing that happened while the link was down is lost;
+- `change` (`{"region", "from", "to"}`): `clear` → `uav`/`missile` is an **alert**, a type change (missile danger added) is a **change**; `to: clear` is an **all-clear** when `GET /v1/region/CODE` shows `cleared_at`, otherwise a quiet note that the alert dropped off the map without a declared all-clear;
+- `retraction`: an alert the map already published turned out to be false (for example an advert misread as a warning); subscribers get a note with the time window and the reason;
+- `notice`: API news, printed to the log.
 
-On its very first poll the bot only remembers the picture, so a restart does not resend every alert. Region names come from `https://pulse.errata.page/alerts-regions.json`. The API answer is cached for about a minute, so polling more often brings nothing; please keep `POLL_SECONDS` at 60 or more.
+The server closes each stream after an hour and sends a keep-alive every 20 s; the bot reconnects on its own and backs off up to 5 minutes if the API is down. Compared with v1 (a poll every 60 s of the legacy `/api/alerts`), alerts arrive as soon as the map has them and the bot sends one request per change instead of 1440 a day. Region names come from `GET /v1/regions`.
+
+Settings: `ALERTS_API` (default `https://api.errata.page/v1`), `BOT_UA` (please keep a contact in it). A v1 state file is accepted; subscriptions are kept, and the first connect after the upgrade only remembers the picture.
 
 ## Building something else on the API
 
-The same feed works for a map, a home-automation trigger, a Discord or Matrix bot. The fields (`active`, `cleared`, `missile_recent`, `source`, `official_sources`, schema version) are documented at https://pulse.errata.page/alerts/api/. Fields are only ever added, never renamed. Free to use with a link to the map.
+The same feed works for a map, a home-automation trigger, a Discord or Matrix bot. The fields (`active`, `cleared`, `missile_recent`, `source`, `official_sources`, schema version) are documented at https://api.errata.page/docs/ (the legacy https://pulse.errata.page/alerts/api/ still works). Fields are only ever added, never renamed. Free to use with a link to the map.
