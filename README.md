@@ -72,7 +72,7 @@ Add the bot to your channel as an administrator, then post `/sub RU-KRS` in the 
 Since v2.0 the bot does not poll. It keeps one [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html) connection to `GET https://api.errata.page/v1/stream` and reacts to what comes down it:
 
 - `state` (on every connect): the full list of active regions. On the very first connect the bot only remembers it, so a restart does not resend every alert; on a reconnect it is compared with the last picture, so nothing that happened while the link was down is lost;
-- `change` (`{"region", "from", "to"}`): `clear` → `uav`/`missile` is an **alert**, a type change (missile danger added) is a **change**; `to: clear` is an **all-clear** when `GET /v1/region/CODE` shows `cleared_at`, otherwise a quiet note that the alert dropped off the map without a declared all-clear;
+- `change` (`{"region", "from", "to"}`): `clear` → `uav`/`missile` is an **alert**, a type change (missile danger added) is a **change**; `to: clear` is an **all-clear** when the record says `ended: "all_clear"` (older servers: when `GET /v1/region/CODE` shows `cleared_at`), otherwise a quiet note that the alert dropped off the map without a declared all-clear;
 - `retraction`: an alert the map already published turned out to be false (for example an advert misread as a warning); subscribers get a note with the time window and the reason;
 - `notice`: API news, printed to the log.
 

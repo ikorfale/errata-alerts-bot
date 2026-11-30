@@ -26,7 +26,7 @@ class H(BaseHTTPRequestHandler):
                 e('notice', {'text': 'hello'})
                 self.wfile.write(b': keepalive\n\n'); self.wfile.flush()
                 e('change', {'at': 'x', 'region': 'RU-BRY', 'from': 'clear', 'to': 'uav+missile', 'source': 'official'})
-                e('change', {'at': 'x', 'region': 'RU-KRS', 'from': 'uav', 'to': 'clear', 'source': 'relay'})
+                e('change', {'at': 'x', 'region': 'RU-KRS', 'from': 'uav', 'to': 'clear', 'source': 'relay', 'ended': 'all_clear', 'cleared_at': '2026-11-30T20:05:00Z'})
                 e('retraction', {'region': 'RU-BRY', 'type': 'retraction', 'window_from': '2026-11-30T07:00:00Z', 'window_to': '2026-11-30T07:54:00Z', 'reason': 'ad post misread'})
                 return            # server closes: client must reconnect
             # 2nd connection: KLU gone while we were away (no all-clear), BRY now only uav

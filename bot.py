@@ -168,11 +168,12 @@ def notify(code, text):
 def on_change(c):
     """One 'change' event: {"at", "region", "from", "to", "source"}."""
     code, old = c['region'], S['last'].get(c['region'])
-    rec = region(code) or {'region': code, 'state': c['to'], 'source': c.get('source')}
     if c['to'] == 'clear':
         S['last'].pop(code, None)
-        if old is None or not old.get('stale'): notify(code, ended(code, rec))
+        if old is None or not old.get('stale'):             # since 30.11 the event says why it ended; older servers: ask
+            notify(code, ended(code, {'cleared_at': c.get('cleared_at')} if 'ended' in c else region(code)))
         return
+    rec = region(code) or {'region': code, 'state': c['to'], 'source': c.get('source')}
     rec['state'] = c['to']                                   # the event is newer than anything a later read could say
     S['last'][code] = {k: rec[k] for k in ('region', 'state', 'since', 'stale', 'source', 'source_url', 'aviation', 'air_raid') if k in rec}
     notify(code, describe(code, rec, 'on' if c['from'] == 'clear' or old is None else 'change'))
