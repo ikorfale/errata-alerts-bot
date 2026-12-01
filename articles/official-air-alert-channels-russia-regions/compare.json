@@ -1,0 +1,572 @@
+{
+ "RU-VLA": {
+  "channel": "https://max.ru/id3328103193_gos",
+  "kinds": [
+   "u"
+  ],
+  "compare_from": "2026-11-24T00:00Z",
+  "snapshots": 2124,
+  "regimes": 3,
+  "official_hours": 21.4,
+  "missile_minutes_official_not_on_map": 0,
+  "minutes": {
+   "overstay": 200,
+   "map_only": 0,
+   "missed": 0,
+   "late_start": 20,
+   "early_start": 0,
+   "early_clear": 0
+  },
+  "runs": [
+   {
+    "kind": "late_start",
+    "from": "2026-11-27T19:45Z",
+    "minutes": 5
+   },
+   {
+    "kind": "overstay",
+    "from": "2026-11-28T05:10Z",
+    "minutes": 135
+   },
+   {
+    "kind": "late_start",
+    "from": "2026-11-28T23:05Z",
+    "minutes": 10
+   },
+   {
+    "kind": "overstay",
+    "from": "2026-11-29T06:15Z",
+    "minutes": 20
+   },
+   {
+    "kind": "late_start",
+    "from": "2026-12-01T00:30Z",
+    "minutes": 5
+   },
+   {
+    "kind": "overstay",
+    "from": "2026-12-01T05:20Z",
+    "minutes": 45
+   }
+  ]
+ },
+ "RU-NIZ": {
+  "channel": "https://max.ru/mchs52",
+  "kinds": [
+   "u"
+  ],
+  "compare_from": "2026-11-24T20:38Z",
+  "snapshots": 1876,
+  "regimes": 4,
+  "official_hours": 27.8,
+  "missile_minutes_official_not_on_map": 0,
+  "minutes": {
+   "overstay": 290,
+   "map_only": 0,
+   "missed": 0,
+   "late_start": 15,
+   "early_start": 15,
+   "early_clear": 0
+  },
+  "runs": [
+   {
+    "kind": "late_start",
+    "from": "2026-11-24T20:40Z",
+    "minutes": 15
+   },
+   {
+    "kind": "overstay",
+    "from": "2026-11-25T02:45Z",
+    "minutes": 60
+   },
+   {
+    "kind": "overstay",
+    "from": "2026-11-28T05:00Z",
+    "minutes": 145
+   },
+   {
+    "kind": "overstay",
+    "from": "2026-11-29T06:05Z",
+    "minutes": 30
+   },
+   {
+    "kind": "early_start",
+    "from": "2026-12-01T00:20Z",
+    "minutes": 15
+   },
+   {
+    "kind": "overstay",
+    "from": "2026-12-01T05:10Z",
+    "minutes": 55
+   }
+  ]
+ },
+ "RU-ULY": {
+  "channel": "https://max.ru/id7325050261_gos",
+  "kinds": [
+   "u",
+   "m"
+  ],
+  "compare_from": "2026-11-25T23:21Z",
+  "snapshots": 1555,
+  "regimes": 3,
+  "official_hours": 15,
+  "missile_minutes_official_not_on_map": 30,
+  "minutes": {
+   "overstay": 5,
+   "map_only": 110,
+   "missed": 0,
+   "late_start": 40,
+   "early_start": 45,
+   "early_clear": 0
+  },
+  "runs": [
+   {
+    "kind": "late_start",
+    "from": "2026-11-25T23:35Z",
+    "minutes": 20
+   },
+   {
+    "kind": "early_start",
+    "from": "2026-11-28T20:30Z",
+    "minutes": 45
+   },
+   {
+    "kind": "late_start",
+    "from": "2026-11-29T00:55Z",
+    "minutes": 20
+   },
+   {
+    "kind": "overstay",
+    "from": "2026-11-29T02:55Z",
+    "minutes": 5
+   },
+   {
+    "kind": "map_only",
+    "from": "2026-11-30T18:00Z",
+    "minutes": 110
+   }
+  ]
+ },
+ "RU-SAM": {
+  "channel": "https://max.ru/id6315800812_gos",
+  "kinds": [
+   "u"
+  ],
+  "compare_from": "2026-11-24T21:11Z",
+  "snapshots": 1869,
+  "regimes": 4,
+  "official_hours": 22.8,
+  "missile_minutes_official_not_on_map": 0,
+  "minutes": {
+   "overstay": 95,
+   "map_only": 0,
+   "missed": 0,
+   "late_start": 40,
+   "early_start": 75,
+   "early_clear": 5
+  },
+  "runs": [
+   {
+    "kind": "early_clear",
+    "from": "2026-11-25T04:50Z",
+    "minutes": 5
+   },
+   {
+    "kind": "early_start",
+    "from": "2026-11-25T23:10Z",
+    "minutes": 10
+   },
+   {
+    "kind": "late_start",
+    "from": "2026-11-25T23:35Z",
+    "minutes": 20
+   },
+   {
+    "kind": "overstay",
+    "from": "2026-11-26T04:10Z",
+    "minutes": 65
+   },
+   {
+    "kind": "early_start",
+    "from": "2026-11-27T21:10Z",
+    "minutes": 5
+   },
+   {
+    "kind": "early_start",
+    "from": "2026-11-28T20:30Z",
+    "minutes": 60
+   },
+   {
+    "kind": "late_start",
+    "from": "2026-11-29T00:55Z",
+    "minutes": 20
+   },
+   {
+    "kind": "overstay",
+    "from": "2026-11-29T02:25Z",
+    "minutes": 30
+   }
+  ]
+ },
+ "RU-TAM": {
+  "channel": "https://max.ru/id6829009430_gos",
+  "kinds": [
+   "u",
+   "m"
+  ],
+  "compare_from": "2026-11-25T20:28Z",
+  "snapshots": 1590,
+  "regimes": 3,
+  "official_hours": 25.3,
+  "missile_minutes_official_not_on_map": 130,
+  "minutes": {
+   "overstay": 70,
+   "map_only": 65,
+   "missed": 0,
+   "late_start": 60,
+   "early_start": 95,
+   "early_clear": 30
+  },
+  "runs": [
+   {
+    "kind": "overstay",
+    "from": "2026-11-26T04:20Z",
+    "minutes": 55
+   },
+   {
+    "kind": "late_start",
+    "from": "2026-11-27T19:25Z",
+    "minutes": 20
+   },
+   {
+    "kind": "late_start",
+    "from": "2026-11-27T23:05Z",
+    "minutes": 30
+   },
+   {
+    "kind": "overstay",
+    "from": "2026-11-28T02:25Z",
+    "minutes": 15
+   },
+   {
+    "kind": "early_start",
+    "from": "2026-11-28T17:30Z",
+    "minutes": 95
+   },
+   {
+    "kind": "late_start",
+    "from": "2026-11-29T00:50Z",
+    "minutes": 10
+   },
+   {
+    "kind": "early_clear",
+    "from": "2026-11-29T03:25Z",
+    "minutes": 30
+   },
+   {
+    "kind": "map_only",
+    "from": "2026-11-30T17:50Z",
+    "minutes": 65
+   }
+  ]
+ },
+ "RU-PSK": {
+  "channel": "https://max.ru/id6027085570_gos",
+  "kinds": [
+   "u"
+  ],
+  "compare_from": "2026-11-26T22:37Z",
+  "snapshots": 1276,
+  "regimes": 3,
+  "official_hours": 18.2,
+  "missile_minutes_official_not_on_map": 0,
+  "minutes": {
+   "overstay": 130,
+   "map_only": 0,
+   "missed": 0,
+   "late_start": 0,
+   "early_start": 5,
+   "early_clear": 0
+  },
+  "runs": [
+   {
+    "kind": "overstay",
+    "from": "2026-11-27T05:25Z",
+    "minutes": 15
+   },
+   {
+    "kind": "early_start",
+    "from": "2026-11-30T21:50Z",
+    "minutes": 5
+   },
+   {
+    "kind": "overstay",
+    "from": "2026-12-01T04:10Z",
+    "minutes": 115
+   }
+  ]
+ },
+ "RU-KL": {
+  "channel": "https://max.ru/id814162730_gos",
+  "kinds": [
+   "u"
+  ],
+  "compare_from": "2026-11-25T21:55Z",
+  "snapshots": 1573,
+  "regimes": 5,
+  "official_hours": 22.6,
+  "missile_minutes_official_not_on_map": 0,
+  "minutes": {
+   "overstay": 0,
+   "map_only": 0,
+   "missed": 125,
+   "late_start": 35,
+   "early_start": 30,
+   "early_clear": 160
+  },
+  "runs": [
+   {
+    "kind": "late_start",
+    "from": "2026-11-25T23:20Z",
+    "minutes": 35
+   },
+   {
+    "kind": "early_clear",
+    "from": "2026-11-26T02:20Z",
+    "minutes": 140
+   },
+   {
+    "kind": "missed",
+    "from": "2026-11-26T23:10Z",
+    "minutes": 100
+   },
+   {
+    "kind": "early_start",
+    "from": "2026-11-27T18:30Z",
+    "minutes": 25
+   },
+   {
+    "kind": "missed",
+    "from": "2026-11-28T10:10Z",
+    "minutes": 25
+   },
+   {
+    "kind": "early_start",
+    "from": "2026-11-28T20:50Z",
+    "minutes": 5
+   },
+   {
+    "kind": "early_clear",
+    "from": "2026-11-29T02:20Z",
+    "minutes": 20
+   }
+  ]
+ },
+ "RU-BA": {
+  "channel": "https://max.ru/mchsrb",
+  "kinds": [
+   "u"
+  ],
+  "compare_from": "2026-11-26T02:10Z",
+  "snapshots": 1521,
+  "regimes": 2,
+  "official_hours": 5.2,
+  "missile_minutes_official_not_on_map": 0,
+  "minutes": {
+   "overstay": 155,
+   "map_only": 0,
+   "missed": 0,
+   "late_start": 0,
+   "early_start": 0,
+   "early_clear": 0
+  },
+  "runs": [
+   {
+    "kind": "overstay",
+    "from": "2026-11-26T04:50Z",
+    "minutes": 25
+   },
+   {
+    "kind": "overstay",
+    "from": "2026-11-28T05:15Z",
+    "minutes": 130
+   }
+  ]
+ },
+ "RU-CU": {
+  "channel": "https://max.ru/id2128056868_gos",
+  "kinds": [
+   "u",
+   "m"
+  ],
+  "compare_from": "2026-11-26T00:35Z",
+  "snapshots": 1541,
+  "regimes": 2,
+  "official_hours": 7.8,
+  "missile_minutes_official_not_on_map": 20,
+  "minutes": {
+   "overstay": 0,
+   "map_only": 0,
+   "missed": 0,
+   "late_start": 25,
+   "early_start": 0,
+   "early_clear": 0
+  },
+  "runs": [
+   {
+    "kind": "late_start",
+    "from": "2026-11-26T00:35Z",
+    "minutes": 5
+   },
+   {
+    "kind": "late_start",
+    "from": "2026-11-29T00:55Z",
+    "minutes": 20
+   }
+  ]
+ },
+ "RU-NGR": {
+  "channel": "https://max.ru/club43575064",
+  "kinds": [
+   "u"
+  ],
+  "compare_from": "2026-11-26T22:53Z",
+  "snapshots": 1273,
+  "regimes": 3,
+  "official_hours": 17.2,
+  "missile_minutes_official_not_on_map": 0,
+  "minutes": {
+   "overstay": 105,
+   "map_only": 565,
+   "missed": 0,
+   "late_start": 0,
+   "early_start": 80,
+   "early_clear": 30
+  },
+  "runs": [
+   {
+    "kind": "overstay",
+    "from": "2026-11-27T05:30Z",
+    "minutes": 10
+   },
+   {
+    "kind": "map_only",
+    "from": "2026-11-27T22:00Z",
+    "minutes": 565
+   },
+   {
+    "kind": "early_start",
+    "from": "2026-11-29T21:25Z",
+    "minutes": 40
+   },
+   {
+    "kind": "early_clear",
+    "from": "2026-11-30T02:15Z",
+    "minutes": 30
+   },
+   {
+    "kind": "early_start",
+    "from": "2026-11-30T21:50Z",
+    "minutes": 40
+   },
+   {
+    "kind": "overstay",
+    "from": "2026-12-01T04:30Z",
+    "minutes": 95
+   }
+  ]
+ },
+ "RU-AST": {
+  "channel": "https://max.ru/mchs_astrakhan",
+  "kinds": [
+   "u"
+  ],
+  "compare_from": "2026-11-25T21:53Z",
+  "snapshots": 1573,
+  "regimes": 4,
+  "official_hours": 15.8,
+  "missile_minutes_official_not_on_map": 0,
+  "minutes": {
+   "overstay": 5,
+   "map_only": 0,
+   "missed": 15,
+   "late_start": 35,
+   "early_start": 125,
+   "early_clear": 5
+  },
+  "runs": [
+   {
+    "kind": "late_start",
+    "from": "2026-11-25T23:20Z",
+    "minutes": 35
+   },
+   {
+    "kind": "overstay",
+    "from": "2026-11-26T02:15Z",
+    "minutes": 5
+   },
+   {
+    "kind": "early_start",
+    "from": "2026-11-27T19:10Z",
+    "minutes": 125
+   },
+   {
+    "kind": "early_clear",
+    "from": "2026-11-28T02:55Z",
+    "minutes": 5
+   },
+   {
+    "kind": "missed",
+    "from": "2026-11-28T10:00Z",
+    "minutes": 15
+   }
+  ]
+ },
+ "RU-LEN": {
+  "channel": "https://max.ru/id7839306722_gos",
+  "kinds": [
+   "u"
+  ],
+  "compare_from": "2026-11-27T00:21Z",
+  "snapshots": 1255,
+  "regimes": 3,
+  "official_hours": 12.6,
+  "missile_minutes_official_not_on_map": 0,
+  "minutes": {
+   "overstay": 120,
+   "map_only": 720,
+   "missed": 0,
+   "late_start": 5,
+   "early_start": 5,
+   "early_clear": 0
+  },
+  "runs": [
+   {
+    "kind": "overstay",
+    "from": "2026-11-27T05:35Z",
+    "minutes": 5
+   },
+   {
+    "kind": "map_only",
+    "from": "2026-11-27T17:25Z",
+    "minutes": 720
+   },
+   {
+    "kind": "early_start",
+    "from": "2026-11-29T23:05Z",
+    "minutes": 5
+   },
+   {
+    "kind": "late_start",
+    "from": "2026-12-01T00:05Z",
+    "minutes": 5
+   },
+   {
+    "kind": "overstay",
+    "from": "2026-12-01T04:10Z",
+    "minutes": 115
+   }
+  ]
+ }
+}
