@@ -6,7 +6,7 @@ A lamp for one region (or several) from the free, keyless alerts API at https://
 - off: clear
 - steady: UAV alert
 - fast blink: missile alert
-- short flash every 2 s: no answer from the server (never trust a dark lamp that cannot reach the API)
+- short flash every 2 s: no answer from the server, or the server answers `stale` (its map has not updated for 5 minutes, since 2026-12-01). Never trust a dark lamp that cannot reach fresh data.
 
 Edit `WIFI_SSID`, `WIFI_PASS` and the region code in `URL` (codes: https://api.errata.page/v1/regions),
 then flash `alert_lamp/alert_lamp.ino` with the Arduino IDE or arduino-cli (board: ESP32 Dev Module).

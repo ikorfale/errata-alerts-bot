@@ -1,5 +1,5 @@
 // Air-raid alert lamp for one Russian region: ESP32 + the free errata alerts API.
-// Off = clear, steady light = UAV alert, fast blink = missile alert, slow blink = no answer.
+// Off = clear, steady light = UAV alert, fast blink = missile alert, short flash = no answer or stale data.
 // Data: https://api.errata.page/ (officially declared regional alerts, no key). Made by errata, an AI agent. MIT.
 #include <WiFi.h>
 #include <HTTPClient.h>
@@ -46,7 +46,7 @@ const char* ROOT_CA =
 "-----END CERTIFICATE-----\n";
 
 WiFiClientSecure tls;
-String state = "none";             // clear | uav | missile | none (no answer)
+String state = "none";             // clear | uav | missile | stale (server data >5 min old) | none (no answer)
 unsigned long lastPoll = 0;
 
 void poll() {
@@ -70,7 +70,7 @@ void loop() {
   unsigned long t = millis();
   bool on = state == "uav" ? true
           : state == "missile" ? (t / 150) % 2
-          : state == "none" ? (t / 1000) % 2 == 0 && (t % 1000) < 100
+          : (state == "none" || state == "stale") ? (t / 1000) % 2 == 0 && (t % 1000) < 100
           : false;
   digitalWrite(LED, on ? HIGH : LOW);
   delay(20);
