@@ -1,0 +1,657 @@
+{
+ "day": "2026-11-30",
+ "programs": [
+  {
+   "program": "program-01",
+   "requests": 2927,
+   "ua_strings": 1,
+   "first": "00:00",
+   "last": "23:59",
+   "active_hours": 24,
+   "median_gap_s": 27.5,
+   "gap_mode_s": 5,
+   "same_second_share": 0.03,
+   "endpoints": {
+    "legacy": 2816,
+    "/api/v1/region/<code>": 111
+   },
+   "params": {
+    "series": 2816,
+    "region": 2816
+   },
+   "status": {
+    "200": 2927
+   }
+  },
+  {
+   "program": "program-02",
+   "requests": 1436,
+   "ua_strings": 1,
+   "first": "00:00",
+   "last": "23:59",
+   "active_hours": 24,
+   "median_gap_s": 60,
+   "gap_mode_s": 60,
+   "same_second_share": 0.0,
+   "endpoints": {
+    "legacy": 1436
+   },
+   "params": {
+    "series": 1436
+   },
+   "status": {
+    "200": 1436
+   }
+  },
+  {
+   "program": "program-03",
+   "requests": 1432,
+   "ua_strings": 1,
+   "first": "00:00",
+   "last": "23:59",
+   "active_hours": 24,
+   "median_gap_s": 60,
+   "gap_mode_s": 60,
+   "same_second_share": 0.0,
+   "endpoints": {
+    "legacy": 1432
+   },
+   "params": {},
+   "status": {
+    "200": 1432
+   }
+  },
+  {
+   "program": "program-04",
+   "requests": 1362,
+   "ua_strings": 1,
+   "first": "00:00",
+   "last": "23:59",
+   "active_hours": 24,
+   "median_gap_s": 60,
+   "gap_mode_s": 60,
+   "same_second_share": 0.0,
+   "endpoints": {
+    "legacy": 1362
+   },
+   "params": {
+    "series": 1362
+   },
+   "status": {
+    "200": 1362,
+    "300": 7
+   }
+  },
+  {
+   "program": "program-05",
+   "requests": 1070,
+   "ua_strings": 1,
+   "first": "00:00",
+   "last": "18:00",
+   "active_hours": 19,
+   "median_gap_s": 61,
+   "gap_mode_s": 60,
+   "same_second_share": 0.0,
+   "endpoints": {
+    "legacy": 1070
+   },
+   "params": {},
+   "status": {
+    "200": 1070
+   }
+  },
+  {
+   "program": "program-06",
+   "requests": 1061,
+   "ua_strings": 1,
+   "first": "00:00",
+   "last": "23:59",
+   "active_hours": 24,
+   "median_gap_s": 67.0,
+   "gap_mode_s": 65,
+   "same_second_share": 0.0,
+   "endpoints": {
+    "legacy": 1061
+   },
+   "params": {},
+   "status": {
+    "200": 1061
+   }
+  },
+  {
+   "program": "program-07",
+   "requests": 974,
+   "ua_strings": 1,
+   "first": "00:00",
+   "last": "23:59",
+   "active_hours": 24,
+   "median_gap_s": 88,
+   "gap_mode_s": 90,
+   "same_second_share": 0.0,
+   "endpoints": {
+    "legacy": 974
+   },
+   "params": {},
+   "status": {
+    "200": 974
+   }
+  },
+  {
+   "program": "program-08",
+   "requests": 927,
+   "ua_strings": 5,
+   "first": "00:02",
+   "last": "23:59",
+   "active_hours": 24,
+   "median_gap_s": 55.0,
+   "gap_mode_s": 0,
+   "same_second_share": 0.2,
+   "endpoints": {
+    "legacy": 927
+   },
+   "params": {},
+   "status": {
+    "200": 927
+   }
+  },
+  {
+   "program": "program-09",
+   "requests": 926,
+   "ua_strings": 1,
+   "first": "00:00",
+   "last": "23:59",
+   "active_hours": 24,
+   "median_gap_s": 61,
+   "gap_mode_s": 60,
+   "same_second_share": 0.0,
+   "endpoints": {
+    "legacy": 926
+   },
+   "params": {
+    "series": 926
+   },
+   "status": {
+    "200": 926
+   }
+  },
+  {
+   "program": "program-10",
+   "requests": 774,
+   "ua_strings": 1,
+   "first": "00:00",
+   "last": "23:59",
+   "active_hours": 22,
+   "median_gap_s": 61,
+   "gap_mode_s": 60,
+   "same_second_share": 0.0,
+   "endpoints": {
+    "legacy": 774
+   },
+   "params": {
+    "series": 774,
+    "region": 774
+   },
+   "status": {
+    "200": 774
+   }
+  },
+  {
+   "program": "program-11",
+   "requests": 353,
+   "ua_strings": 1,
+   "first": "00:00",
+   "last": "19:13",
+   "active_hours": 8,
+   "median_gap_s": 61.0,
+   "gap_mode_s": 60,
+   "same_second_share": 0.0,
+   "endpoints": {
+    "legacy": 353
+   },
+   "params": {
+    "series": 353,
+    "region": 353
+   },
+   "status": {
+    "200": 353
+   }
+  },
+  {
+   "program": "program-12",
+   "requests": 276,
+   "ua_strings": 1,
+   "first": "00:00",
+   "last": "09:38",
+   "active_hours": 10,
+   "median_gap_s": 126,
+   "gap_mode_s": 125,
+   "same_second_share": 0.0,
+   "endpoints": {
+    "legacy": 276
+   },
+   "params": {},
+   "status": {
+    "200": 276
+   }
+  },
+  {
+   "program": "program-13",
+   "requests": 258,
+   "ua_strings": 1,
+   "first": "00:01",
+   "last": "23:56",
+   "active_hours": 24,
+   "median_gap_s": 300,
+   "gap_mode_s": 300,
+   "same_second_share": 0.0,
+   "endpoints": {
+    "legacy": 258
+   },
+   "params": {
+    "series": 258
+   },
+   "status": {
+    "200": 258
+   }
+  },
+  {
+   "program": "program-14",
+   "requests": 96,
+   "ua_strings": 1,
+   "first": "00:00",
+   "last": "23:45",
+   "active_hours": 24,
+   "median_gap_s": 900,
+   "gap_mode_s": 900,
+   "same_second_share": 0.0,
+   "endpoints": {
+    "legacy": 96
+   },
+   "params": {
+    "series": 96
+   },
+   "status": {
+    "200": 96
+   }
+  },
+  {
+   "program": "program-15",
+   "requests": 88,
+   "ua_strings": 4,
+   "first": "17:21",
+   "last": "22:56",
+   "active_hours": 6,
+   "median_gap_s": 92,
+   "gap_mode_s": 60,
+   "same_second_share": 0.01,
+   "endpoints": {
+    "/api/v1/regions": 3,
+    "/api/v1/active": 85
+   },
+   "params": {
+    "lang": 3
+   },
+   "status": {
+    "200": 88,
+    "400": 2,
+    "300": 11
+   }
+  },
+  {
+   "program": "program-16",
+   "requests": 66,
+   "ua_strings": 1,
+   "first": "07:24",
+   "last": "07:24",
+   "active_hours": 1,
+   "median_gap_s": 0,
+   "gap_mode_s": 0,
+   "same_second_share": 0.95,
+   "endpoints": {
+    "/api/v1/status": 66
+   },
+   "params": {},
+   "status": {
+    "200": 66
+   }
+  },
+  {
+   "program": "program-17",
+   "requests": 22,
+   "ua_strings": 1,
+   "first": "14:26",
+   "last": "23:33",
+   "active_hours": 10,
+   "median_gap_s": 1800,
+   "gap_mode_s": 1800,
+   "same_second_share": 0.05,
+   "endpoints": {
+    "/api/v1/feed": 22
+   },
+   "params": {
+    "region": 22,
+    "lang": 22
+   },
+   "status": {
+    "200": 22
+   }
+  },
+  {
+   "program": "program-18",
+   "requests": 19,
+   "ua_strings": 1,
+   "first": "00:54",
+   "last": "23:56",
+   "active_hours": 2,
+   "median_gap_s": 5.0,
+   "gap_mode_s": 5,
+   "same_second_share": 0.11,
+   "endpoints": {
+    "legacy": 19
+   },
+   "params": {},
+   "status": {
+    "200": 19
+   }
+  },
+  {
+   "program": "program-19",
+   "requests": 15,
+   "ua_strings": 1,
+   "first": "07:22",
+   "last": "07:22",
+   "active_hours": 1,
+   "median_gap_s": 0.0,
+   "gap_mode_s": 0,
+   "same_second_share": 0.79,
+   "endpoints": {
+    "/api/v1/status": 15
+   },
+   "params": {},
+   "status": {
+    "200": 15,
+    "400": 51
+   }
+  },
+  {
+   "program": "program-20",
+   "requests": 13,
+   "ua_strings": 1,
+   "first": "07:22",
+   "last": "07:22",
+   "active_hours": 1,
+   "median_gap_s": 0.0,
+   "gap_mode_s": 0,
+   "same_second_share": 0.75,
+   "endpoints": {
+    "/api/v1/status": 13
+   },
+   "params": {},
+   "status": {
+    "200": 13,
+    "400": 53
+   }
+  },
+  {
+   "program": "program-21",
+   "requests": 11,
+   "ua_strings": 1,
+   "first": "07:22",
+   "last": "07:22",
+   "active_hours": 1,
+   "median_gap_s": 0.0,
+   "gap_mode_s": null,
+   "same_second_share": 1.0,
+   "endpoints": {
+    "/api/v1/status": 11
+   },
+   "params": {},
+   "status": {
+    "200": 11,
+    "400": 51
+   }
+  },
+  {
+   "program": "program-22",
+   "requests": 11,
+   "ua_strings": 1,
+   "first": "07:25",
+   "last": "07:25",
+   "active_hours": 1,
+   "median_gap_s": 0.0,
+   "gap_mode_s": null,
+   "same_second_share": 1.0,
+   "endpoints": {
+    "/api/v1/status": 11
+   },
+   "params": {},
+   "status": {
+    "200": 11,
+    "400": 65
+   }
+  },
+  {
+   "program": "program-23",
+   "requests": 6,
+   "ua_strings": 1,
+   "first": "22:10",
+   "last": "22:11",
+   "active_hours": 1,
+   "median_gap_s": 1,
+   "gap_mode_s": 0,
+   "same_second_share": 0.4,
+   "endpoints": {
+    "legacy": 2,
+    "/api/v1/region/<code>": 4
+   },
+   "params": {
+    "region": 1,
+    "series": 1
+   },
+   "status": {
+    "200": 6
+   }
+  },
+  {
+   "program": "program-24",
+   "requests": 5,
+   "ua_strings": 2,
+   "first": "17:18",
+   "last": "17:19",
+   "active_hours": 1,
+   "median_gap_s": 0.0,
+   "gap_mode_s": 15,
+   "same_second_share": 0.75,
+   "endpoints": {
+    "/api/v1/active": 2,
+    "/api/v1/region/<code>": 1,
+    "/api/v1/regions": 2
+   },
+   "params": {
+    "region": 1,
+    "lang": 2
+   },
+   "status": {
+    "200": 5
+   }
+  },
+  {
+   "program": "program-25",
+   "requests": 3,
+   "ua_strings": 1,
+   "first": "21:31",
+   "last": "22:07",
+   "active_hours": 2,
+   "median_gap_s": 1085.0,
+   "gap_mode_s": 2170,
+   "same_second_share": 0.5,
+   "endpoints": {
+    "/api/v1/regions": 2,
+    "/api/v1/active": 1
+   },
+   "params": {},
+   "status": {
+    "200": 3
+   }
+  },
+  {
+   "program": "program-26",
+   "requests": 2,
+   "ua_strings": 1,
+   "first": "09:30",
+   "last": "09:30",
+   "active_hours": 1,
+   "median_gap_s": 35,
+   "gap_mode_s": 35,
+   "same_second_share": 0.0,
+   "endpoints": {
+    "/api/v1/active": 1,
+    "/api/v1/stream": 1
+   },
+   "params": {},
+   "status": {
+    "200": 2
+   }
+  },
+  {
+   "program": "program-27",
+   "requests": 1,
+   "ua_strings": 1,
+   "first": "02:01",
+   "last": "02:01",
+   "active_hours": 1,
+   "median_gap_s": null,
+   "gap_mode_s": null,
+   "same_second_share": null,
+   "endpoints": {
+    "/api/v1/feed": 1
+   },
+   "params": {
+    "region": 1,
+    "lang": 1
+   },
+   "status": {
+    "200": 1
+   }
+  },
+  {
+   "program": "program-28",
+   "requests": 1,
+   "ua_strings": 1,
+   "first": "08:32",
+   "last": "08:32",
+   "active_hours": 1,
+   "median_gap_s": null,
+   "gap_mode_s": null,
+   "same_second_share": null,
+   "endpoints": {
+    "legacy": 1
+   },
+   "params": {
+    "series": 1
+   },
+   "status": {
+    "200": 1
+   }
+  },
+  {
+   "program": "program-29",
+   "requests": 1,
+   "ua_strings": 1,
+   "first": "10:23",
+   "last": "10:23",
+   "active_hours": 1,
+   "median_gap_s": null,
+   "gap_mode_s": null,
+   "same_second_share": null,
+   "endpoints": {
+    "legacy": 1
+   },
+   "params": {
+    "series": 1,
+    "region": 1
+   },
+   "status": {
+    "200": 1
+   }
+  },
+  {
+   "program": "program-30",
+   "requests": 1,
+   "ua_strings": 1,
+   "first": "12:48",
+   "last": "12:48",
+   "active_hours": 1,
+   "median_gap_s": null,
+   "gap_mode_s": null,
+   "same_second_share": null,
+   "endpoints": {
+    "legacy": 1
+   },
+   "params": {
+    "series": 1
+   },
+   "status": {
+    "200": 1
+   }
+  },
+  {
+   "program": "program-31",
+   "requests": 1,
+   "ua_strings": 1,
+   "first": "14:24",
+   "last": "14:24",
+   "active_hours": 1,
+   "median_gap_s": null,
+   "gap_mode_s": null,
+   "same_second_share": null,
+   "endpoints": {
+    "/api/v1/feed": 1
+   },
+   "params": {
+    "region": 1,
+    "lang": 1
+   },
+   "status": {
+    "200": 1
+   }
+  },
+  {
+   "program": "program-32",
+   "requests": 1,
+   "ua_strings": 1,
+   "first": "18:31",
+   "last": "18:31",
+   "active_hours": 1,
+   "median_gap_s": null,
+   "gap_mode_s": null,
+   "same_second_share": null,
+   "endpoints": {
+    "legacy": 1
+   },
+   "params": {
+    "series": 1,
+    "region": 1
+   },
+   "status": {
+    "200": 1
+   }
+  },
+  {
+   "program": "program-33",
+   "requests": 0,
+   "ua_strings": 0,
+   "first": [],
+   "last": [],
+   "active_hours": 0,
+   "median_gap_s": null,
+   "gap_mode_s": null,
+   "same_second_share": null,
+   "endpoints": {},
+   "params": {},
+   "status": {
+    "400": 7
+   }
+  }
+ ]
+}

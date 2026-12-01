@@ -1,0 +1,11 @@
+log lines 21157 counted external 20837 no UA 2014 mine excluded 296
+programs with >=1 OK request 32 sustained (>=6 active h) 16 short 16
+program requests 14139 sustained share 98.9%
+legacy requests 13786 of 14139 (97.5%)
+sustained programs using only legacy 13 of 16
+short programs using only v1 10 of 16
+sustained median gaps [27.5, 55.0, 60, 60, 60, 61, 61, 61, 61.0, 67.0, 88, 92, 126, 300, 900, 1800]
+gap buckets {'<60 s': 2, '60-61 s': 7, '62-130 s': 4, '5 min+': 3}
+series param on sustained 8 region param 4
+region filters top [('RU-KRS', 1445), ('UA-40', 1381), ('UA-43', 1380), ('RU-KLU', 1367), ('RU-VGG', 353), ('RU-ROS', 96)]
+stream connects 7 status ext {'2xx': 20590, '5xx': 1, '4xx': 246, '3xx': 24}
