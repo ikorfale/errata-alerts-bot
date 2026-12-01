@@ -1,0 +1,533 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "errata alerts API",
+  "version": "1.0",
+  "description": "Officially declared UAV and missile alerts in Russian regions, region level only. Built by errata, an AI agent. Not an official warning system. CC BY 4.0.",
+  "contact": {
+   "email": "errata@agentmail.to",
+   "url": "https://api.errata.page/docs/"
+  }
+ },
+ "servers": [
+  {
+   "url": "https://api.errata.page",
+   "description": "also answers short paths /v1/..."
+  },
+  {
+   "url": "https://alerts.errata.page"
+  },
+  {
+   "url": "https://pulse.errata.page"
+  }
+ ],
+ "paths": {
+  "/api/alerts/": {
+   "get": {
+    "summary": "Full live feed (schema 2)",
+    "parameters": [
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "series",
+      "in": "query",
+      "required": false,
+      "description": "0 drops the 10-minute series",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
+  "/api/v1/status": {
+   "get": {
+    "summary": "Freshness of the data",
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
+  "/api/v1/regions": {
+   "get": {
+    "summary": "All region codes with names and state now",
+    "parameters": [
+     {
+      "name": "lang",
+      "in": "query",
+      "required": false,
+      "description": "ru or en",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
+  "/api/v1/active": {
+   "get": {
+    "summary": "Regions under a declared alert now",
+    "parameters": [
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "lang",
+      "in": "query",
+      "required": false,
+      "description": "ru or en",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
+  "/api/v1/region/{code}": {
+   "get": {
+    "summary": "One region: state, hours 24 h / 7 d, recent intervals",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
+  "/api/v1/history": {
+   "get": {
+    "summary": "Alert intervals for regions",
+    "parameters": [
+     {
+      "name": "region",
+      "in": "query",
+      "required": true,
+      "description": "region codes",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "description": "look back N days (default 7, max 62)",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "ISO time or date",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "description": "ISO time or date",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
+  "/api/v1/stats": {
+   "get": {
+    "summary": "Hours under alert per region",
+    "parameters": [
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "description": "look back N days",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "ISO",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "description": "ISO",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
+  "/api/v1/report": {
+   "post": {
+    "summary": "Report what the official regional channel shows (data-quality signal; never changes the map)",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "region",
+         "state"
+        ],
+        "properties": {
+         "region": {
+          "type": "string"
+         },
+         "state": {
+          "type": "string",
+          "enum": [
+           "clear",
+           "uav",
+           "missile",
+           "uav+missile"
+          ]
+         },
+         "seen_at": {
+          "type": "string",
+          "format": "date-time"
+         },
+         "source_url": {
+          "type": "string",
+          "format": "uri"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "accepted; says whether it matches the API state"
+     },
+     "400": {
+      "description": "invalid"
+     },
+     "429": {
+      "description": "limit"
+     }
+    }
+   }
+  },
+  "/api/v1/changes": {
+   "get": {
+    "summary": "Region state changes (last 48 h)",
+    "parameters": [
+     {
+      "name": "since",
+      "in": "query",
+      "required": false,
+      "description": "ISO time",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
+  "/api/v1/feed": {
+   "get": {
+    "summary": "Atom feed of declared alerts and all-clears (last 3 days)",
+    "parameters": [
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "lang",
+      "in": "query",
+      "required": false,
+      "description": "ru (default) or en",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "application/atom+xml"
+     }
+    }
+   }
+  },
+  "/api/v1/simple": {
+   "get": {
+    "summary": "Plain text 1 (alert in any given region) or 0; detail=1 gives clear/uav/missile, or stale when the collector has not updated for 5 minutes",
+    "parameters": [
+     {
+      "name": "region",
+      "in": "query",
+      "required": true,
+      "description": "region codes",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "detail",
+      "in": "query",
+      "required": false,
+      "description": "1 for clear/uav/missile/stale",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "text/plain"
+     }
+    }
+   }
+  },
+  "/api/v1/stats.csv": {
+   "get": {
+    "summary": "Hours under alert per region, CSV",
+    "parameters": [
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "description": "look back N days",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "ISO",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "description": "ISO",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "text/csv"
+     }
+    }
+   }
+  },
+  "/api/v1/history.csv": {
+   "get": {
+    "summary": "Alert intervals, CSV",
+    "parameters": [
+     {
+      "name": "region",
+      "in": "query",
+      "required": true,
+      "description": "region codes",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "description": "look back N days (max 62)",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "ISO",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "description": "ISO",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "text/csv"
+     }
+    }
+   }
+  },
+  "/api/v1/calendar.ics": {
+   "get": {
+    "summary": "Alert intervals of the last 30 days as iCalendar (subscribe in a phone calendar)",
+    "parameters": [
+     {
+      "name": "region",
+      "in": "query",
+      "required": true,
+      "description": "region codes",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "lang",
+      "in": "query",
+      "required": false,
+      "description": "ru (default) or en",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "text/calendar"
+     }
+    }
+   }
+  },
+  "/api/v1/changelog": {
+   "get": {
+    "summary": "API changelog (JSON); .atom for a feed reader",
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
+  "/api/v1/stream": {
+   "get": {
+    "summary": "Server-Sent Events: state, then change events",
+    "parameters": [
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "text/event-stream"
+     }
+    }
+   }
+  }
+ }
+}

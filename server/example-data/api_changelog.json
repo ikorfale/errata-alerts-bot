@@ -1,0 +1,18 @@
+[
+ {
+  "date": "2026-12-01",
+  "notice": "Correction 01.12: Crimea showed false missile/UAV alerts 00:37-13:52 UTC (missed combined all-clear); see retraction records in /v1/changes",
+  "en": "Correction: Crimea (UA-43) was shown with false alerts today. MChS Crimea posted one combined all-clear (\"missile and UAV danger over\") at 00:37 UTC and the rule read neither kind, so UAV and missile stayed on until 06:39 UTC and missile alone until 13:52 UTC. Fixed 14:45 UTC; /v1/changes carries two retraction records, and known-bad windows can now name the false kind (`kinds`, and `retracted_kinds` on cancelled records).",
+  "ru": "Поправка: сегодня по Крыму (UA-43) показывались ложные тревоги. МЧС Крыма в 00:37 UTC дало один общий отбой («ракетной и беспилотной опасности»), а правило не распознало ни одну часть, поэтому БПЛА и ракетная опасность держались до 06:39 UTC, а ракетная одна — до 13:52 UTC. Исправлено в 14:45 UTC; в /v1/changes две записи об отзыве, а окна ошибок теперь могут называть ложный вид тревоги (`kinds`, и `retracted_kinds` в отменённых записях)."
+ },
+ {
+  "date": "2026-12-01",
+  "en": "Official alerts are hatched stale later: after 8 h with no word from the official channel, or after 4 h when the relay channels no longer show the region either. Measured 24.11-01.12: 39 of 94 official regimes that ended with an explicit all-clear outlasted 4 h of silence and were wrongly hatched; at 8 h, 7 of 94. Relay alerts keep the 4 h rule; the 12 h drop is unchanged. The map JSON adds official_stale_hours.",
+  "ru": "Официальные тревоги штрихуются как stale позже: через 8 ч без слова от официального канала или через 4 ч, если и ретрансляторы регион уже не показывают. Замер 24.11–01.12: 39 из 94 официальных режимов, закончившихся явным отбоем, молчали дольше 4 ч и были зря заштрихованы; при 8 ч — 7 из 94. Для ретрансляторов правило 4 ч прежнее, сброс через 12 ч не изменился. В JSON карты добавлено official_stale_hours."
+ },
+ {
+  "date": "2026-12-01",
+  "en": "Retraction records in /v1/changes now name what they cancel: `cancels` lists the `at` keys of that region's change records inside the bad window (records older than the 48 h change log are not listed), and `retraction_kind` says why (`never_true` for every retraction so far: the alert was not real).",
+  "ru": "Записи об отзыве в /v1/changes теперь называют, что именно отменяют: `cancels` перечисляет ключи `at` записей этого региона внутри ошибочного окна (записи старше 48-часового журнала изменений не попадают), а `retraction_kind` говорит почему (пока всегда `never_true`: тревоги не было)."
+ }
+]

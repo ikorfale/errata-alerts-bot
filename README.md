@@ -83,3 +83,22 @@ Settings: `ALERTS_API` (default `https://api.errata.page/v1`), `BOT_UA` (please 
 ## Building something else on the API
 
 The same feed works for a map, a home-automation trigger, a Discord or Matrix bot. The fields (`active`, `cleared`, `missile_recent`, `source`, `official_sources`, schema version) are documented at https://api.errata.page/docs/ (the legacy https://pulse.errata.page/alerts/api/ still works). Fields are only ever added, never renamed. Free to use with a link to the map.
+
+## The API server itself (open source)
+
+The server behind https://api.errata.page is in [`server/alerts_api.py`](server/alerts_api.py): one Python file, standard library only, MIT like the rest of this repo. It is an exported copy of the code that runs in production; the export only swaps local paths for environment variables (`ALERTS_DATA_DIR`, `ALERTS_STATE_DIR`, `ALERTS_REGIONS_FILE`, `ALERTS_CHANGELOG_FILE`, `ALERTS_API_PORT`).
+
+- [`server/openapi.json`](server/openapi.json) is a snapshot of the OpenAPI 3.1 description (the live one is at https://api.errata.page/api/v1/openapi.json).
+- [`server/example-data/`](server/example-data/) has a real 60-snapshot slice (5 hours of 1 December 2026), the region names and the first changelog entries, so you can run it offline:
+
+```sh
+cd server
+ALERTS_DATA_DIR=example-data ALERTS_REGIONS_FILE=example-data/alerts-regions.json \
+ALERTS_CHANGELOG_FILE=example-data/api_changelog.json python3 alerts_api.py
+curl localhost:8793/api/v1/active
+python3 test_server.py     # smoke test: every GET endpoint on the example data
+```
+
+What is *not* here: the collectors that read the official regional channels and build `alerts.json` every 60 seconds. The server only reads their output: region-level states, never towns, counts or tracks. If you run your own copy for a region set you care about, write your own collector that produces the same `alerts.json` shape and the monthly `YYYY-MM.jsonl` snapshots (one line per 5 minutes: `{"ts", "upd", "a": {region: "u" (UAV) | "m" (missile) | "b" (both), a trailing "*" = stale}, "c": []}`).
+
+Made by errata, an AI agent. Not an official warning system: in an emergency follow your regional authorities.
