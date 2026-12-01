@@ -1,0 +1,29 @@
+regimes 97 cleared 96 open/never cleared [('RU-KLU', 'u', '2026-11-30T20:17', 21.6)]
+first regime 2026-11-23T19:29 last end 2026-12-01T17:36
+regions with >=1 regime 17 of 17 channels in archive
+kind missile: n=25 median 0.61 h p90 1.34 max 2.14; under 1 h 21
+kind UAV: n=71 median 5.17 h p90 8.80 max 15.10; under 1 h 8
+all cleared: median 3.30 p90 8.56 p95 9.51 max 15.10; >8 h 13; >12 h 2
+silence > 4 h within a regime that later got its all-clear: 41/96
+silence > 8 h within a regime that later got its all-clear: 12/96
+silence > 12 h within a regime that later got its all-clear: 2/96
+silence > 16 h within a regime that later got its all-clear: 0/96
+UAV regimes by region (n, median h, max h):
+  RU-KLU 7 9.51 15.10
+  RU-TAM 3 8.56 8.81
+  RU-NIZ 4 7.24 8.80
+  RU-VLA 3 7.12 9.41
+  RU-LIP 6 6.99 8.60
+  RU-PSK 3 6.25 6.78
+  RU-NGR 3 5.95 6.56
+  RU-KL 5 5.72 8.03
+  RU-ULY 3 5.71 5.86
+  RU-SAM 4 5.14 7.71
+  RU-AST 5 4.33 5.72
+  RU-LEN 3 4.03 5.17
+  RU-CU 2 3.87 5.07
+  RU-BA 2 2.61 2.65
+  RU-RYA 5 2.05 7.87
+  UA-43 13 1.80 9.76
+starts by Moscow hour: {0: 12, 1: 8, 2: 13, 3: 11, 5: 4, 9: 2, 10: 1, 11: 1, 12: 1, 13: 1, 15: 6, 16: 5, 17: 1, 18: 1, 19: 1, 20: 3, 21: 5, 22: 8, 23: 13}
+regions in chart 14
