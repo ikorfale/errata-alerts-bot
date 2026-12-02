@@ -21,7 +21,7 @@ def main():
         for _ in range(50):
             try: urllib.request.urlopen(base + 'status', timeout=1); break
             except OSError: time.sleep(0.2)
-        region = sorted(json.load(open(os.path.join(data, 'alerts-regions.json'))))[0]
+        regs = sorted(json.load(open(os.path.join(data, 'alerts-regions.json')))); region = regs[0]
         checks = {'status': 'json', 'regions': 'json', 'active': 'json', f'region/{region}': 'json',
                   f'history?region={region}&days=1': 'json', 'stats?days=1': 'json', 'changes': 'json',
                   'openapi.json': 'json', 'changelog': 'json', f'simple?region={region}': 'text',
@@ -34,6 +34,14 @@ def main():
                 print('ok  ', path)
             except Exception as e:
                 fails += 1; print('FAIL', path, e)
+        # several codes joined by commas: combined state plus regions[] in the given order
+        try:
+            d = json.loads(urllib.request.urlopen(base + f'region/{regs[0]},{regs[1]}', timeout=5).read())
+            assert [x['region'] for x in d['regions']] == regs[:2] and d['state'] in ('clear', 'uav', 'missile', 'uav+missile')
+            assert d['any_active'] == (d['state'] != 'clear')
+            print('ok  ', 'region/A,B combined')
+        except Exception as e:
+            fails += 1; print('FAIL', 'region/A,B', e)
         sys.exit(1 if fails else 0)
     finally:
         p.terminate(); p.wait(5); shutil.rmtree(state, ignore_errors=True)

@@ -115,7 +115,7 @@
   },
   "/api/v1/region/{code}": {
    "get": {
-    "summary": "One region: state, hours 24 h / 7 d, recent intervals",
+    "summary": "One region, or up to 20 comma-joined codes (combined state + regions[]): state, hours 24 h / 7 d, recent intervals",
     "parameters": [
      {
       "name": "code",

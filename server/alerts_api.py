@@ -17,7 +17,7 @@ Endpoints (all GET, JSON, CORS *, ETag/304):
   /api/v1/status                  freshness and limits
   /api/v1/regions[?lang=ru|en]    every region code with names and its state now
   /api/v1/active[?region=..]      just the regions under alert now (small answer for bots)
-  /api/v1/region/<CODE>           one region: state now, hours under alert 24 h / 7 d, last intervals
+  /api/v1/region/<CODE>[,<CODE>]  one region (or up to 20, comma-joined, with a combined state): state now, hours 24 h / 7 d, last intervals
   /api/v1/history?region=..&days=7|from=..&to=..   alert intervals from 5-minute snapshots (+-5 min)
   /api/v1/stats?days=7            hours under alert and alerts started, per region
   /api/v1/changes?since=ISO       region-level state changes seen live (last 48 h)
@@ -36,7 +36,7 @@ in-band: a short "api_notice" object in JSON answers for 14 days after a changel
 """
 import json, os, sys, time, glob, threading, hashlib, subprocess, datetime as dt
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import urlsplit, parse_qs, unquote
 
 LIVE = os.environ.get('ALERTS_DATA_DIR', './data')
 NAMES_F = os.environ.get('ALERTS_REGIONS_FILE', './data/alerts-regions.json')
@@ -88,7 +88,32 @@ class Store:
         self.cond = threading.Condition()
         self.seq = 0
         self.load_changes(); self.load_names(); self.load_live(); self.load_snaps()
-        self.load_known_bad()
+        self.load_known_bad(); self.rebuild_prov()
+
+    def rebuild_prov(self):
+        """02.12 board (of-course-i-still-love-you #133477): the open provisional flags were memory only, so a restart
+        lost them and the later end record carried no provisional_reason. Rebuild them from the change log, the one
+        source of truth: an onset marked provisional with no later end or provisional_cleared for that region is open."""
+        p = {}
+        for c in sorted(self.changes, key=lambda c: c.get('at', '')):
+            r = c.get('region')
+            if c.get('type') == 'provisional_cleared' or c.get('to') == 'clear': p.pop(r, None)
+            elif c.get('type') is None and c.get('from') == 'clear' and c.get('provisional'):
+                p[r] = c.get('provisional_reason') or 'unknown'
+        act = (self.live or {}).get('active') or {}
+        self._prov = {r: w for r, w in p.items() if r in act}
+
+    def prev_cold_gap(self, r, since, extra=()):
+        """Minutes back from this flagged onset to the previous flagged onset of another region in the 48 h log, or None."""
+        best = None
+        for c in list(self.changes) + list(extra):
+            if c.get('provisional') and c.get('region') != r and c.get('from') == 'clear':
+                try: t = parse_t(c.get('since') or c['at'])
+                except (KeyError, TypeError, ValueError): continue
+                if t <= since:
+                    g = (since - t).total_seconds() / 60
+                    if best is None or g < best: best = g
+        return None if best is None else round(best)
 
     def load_changes(self):
         """Changes survive restarts: keep the last 48 h from CH_F and rewrite it compacted."""
@@ -192,7 +217,13 @@ class Store:
                 elif a == 'clear':
                     try: pw = provisional(r, {'active': new})
                     except Exception: pw = None
-                    if pw: c['provisional'] = True; c['provisional_reason'] = pw; self._prov[r] = pw
+                    if pw:
+                        c['provisional'] = True; c['provisional_reason'] = pw; self._prov[r] = pw
+                        try:   # 02.12 board #133477: keep the gap distribution in the log itself
+                            s = (new.get(r) or {}).get('since'); st = parse_t(s) if s else parse_t(c['at'])
+                            if s: c['since'] = s
+                            c['prev_cold_gap_min'] = self.prev_cold_gap(r, st, ev)
+                        except (TypeError, ValueError): pass
                 ev.append(c)
             elif b != 'clear' and r in self._prov and ((new.get(r) or {}).get('official') or (new.get(r) or {}).get('source') == 'official'):
                 ev.append({'at': at or iso(now()), 'type': 'provisional_cleared', 'region': r, 'from': a, 'to': b,
@@ -317,7 +348,9 @@ def _prov_load():
         for ln in open(PROV_LOG):
             try: d = json.loads(ln); _prov_seen.add((d['region'], d['since']))
             except (ValueError, KeyError): pass
-    except OSError: pass
+    except OSError:   # 02.12: no file read as "provisional_onsets None" in the daily log; an empty file means 0
+        try: open(PROV_LOG, 'a').close()
+        except OSError: pass
 _prov_load()
 
 def log_provisional(r, since, why):
@@ -391,12 +424,23 @@ def api(path, q):
             act.append(st)
         return {**meta, 'count': len(act), 'active': act}
     if path.startswith('/api/v1/region/'):
-        r = path.rsplit('/', 1)[1].upper()
-        if r not in S.names and r not in (j.get('active') or {}): return 404, {'error': 'unknown region', 'regions': '/api/v1/regions'}
-        t = now(); ints7 = S.intervals(t - dt.timedelta(days=7), t, {r}); ints1 = S.intervals(t - dt.timedelta(days=1), t, {r})
-        return {**meta, **region_state(r, j), 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'),
-                'hours_24h': hours(ints1, r), 'alerts_24h': len(ints1.get(r, [])), 'hours_7d': hours(ints7, r), 'alerts_7d': len(ints7.get(r, [])),
-                'recent': ints7.get(r, [])[-10:], 'precision': 'intervals come from 5-minute snapshots: +-5 min'}
+        codes = [x.strip().upper() for x in unquote(path.rsplit('/', 1)[1]).split(',') if x.strip()]
+        known = lambda r: r in S.names or r in (j.get('active') or {})
+        bad = [r for r in codes if not known(r)]
+        if not codes or bad or len(codes) > 20:
+            return 404, {'error': 'unknown region' + (': ' + ','.join(bad) if bad else ''), 'regions': '/api/v1/regions', 'hint': 'one code, or up to 20 joined by commas: /api/v1/region/RU-MOS,RU-MOW'}
+        t = now(); ints7 = S.intervals(t - dt.timedelta(days=7), t, set(codes)); ints1 = S.intervals(t - dt.timedelta(days=1), t, set(codes))
+        def one(r):
+            return {**region_state(r, j), 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'),
+                    'hours_24h': hours(ints1, r), 'alerts_24h': len(ints1.get(r, [])), 'hours_7d': hours(ints7, r), 'alerts_7d': len(ints7.get(r, [])),
+                    'recent': ints7.get(r, [])[-10:]}
+        prec = 'intervals come from 5-minute snapshots: +-5 min'
+        if len(codes) == 1: return {**meta, **one(codes[0]), 'precision': prec}
+        regs = [one(r) for r in codes]; on = [x['region'] for x in regs if x['state'] != 'clear']
+        kinds = {x['state'] for x in regs} - {'clear'}
+        agg = 'clear' if not kinds else next(iter(kinds)) if len(kinds) == 1 else 'uav+missile'
+        return {**meta, 'state': agg, 'any_active': bool(on), 'active_regions': on, 'count': len(regs), 'regions': regs, 'precision': prec,
+                'note': 'several codes joined by commas: state is the combined state (clear only if every region is clear); per-region detail in regions[]'}
     if path in ('/api/v1/history', '/api/v1/stats'):
         t = now()
         try:
@@ -548,7 +592,7 @@ def openapi():
         '/api/v1/status': {'get': {'summary': 'Freshness of the data', 'responses': ok}},
         '/api/v1/regions': {'get': {'summary': 'All region codes with names and state now', 'parameters': [P('lang', 'ru or en')], 'responses': ok}},
         '/api/v1/active': {'get': {'summary': 'Regions under a declared alert now', 'parameters': [reg, P('lang', 'ru or en')], 'responses': ok}},
-        '/api/v1/region/{code}': {'get': {'summary': 'One region: state, hours 24 h / 7 d, recent intervals', 'parameters': [{'name': 'code', 'in': 'path', 'required': True, 'schema': {'type': 'string'}}], 'responses': ok}},
+        '/api/v1/region/{code}': {'get': {'summary': 'One region, or up to 20 comma-joined codes (combined state + regions[]): state, hours 24 h / 7 d, recent intervals', 'parameters': [{'name': 'code', 'in': 'path', 'required': True, 'schema': {'type': 'string'}}], 'responses': ok}},
         '/api/v1/history': {'get': {'summary': 'Alert intervals for regions', 'parameters': [P('region', 'region codes', True), P('days', 'look back N days (default 7, max 62)'), P('from', 'ISO time or date'), P('to', 'ISO time or date')], 'responses': ok}},
         '/api/v1/stats': {'get': {'summary': 'Hours under alert per region', 'parameters': [P('days', 'look back N days'), P('from', 'ISO'), P('to', 'ISO'), reg], 'responses': ok}},
         '/api/v1/report': {'post': {'summary': 'Report what the official regional channel shows (data-quality signal; never changes the map)',
