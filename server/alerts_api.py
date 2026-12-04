@@ -49,6 +49,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # helper modules sit beside this file (python -I safe)
 import alerts_guidance   # #922: meaning / what to do / caveats per state, EN+RU
 import alerts_insights   # 04.12: my daily reading of the record against each region's own normal
+import conn_stats        # 04.12 #928: /v1/connectivity/stats, replay of the live IODA rule
 import alerts_asof       # 04.12 #956: /v1/asof (as shown at T) and /v1/rules (rule versions with effective times)
 
 LIVE = os.environ.get('ALERTS_DATA_DIR', './data')
@@ -646,7 +647,10 @@ CONN_NOTE = ('Measured, not announced: IODA (Georgia Tech) counts per region the
              '(active_probing) and the blocks reachable in global routing (bgp), every 10 minutes. ratio = value now / median at the same time '
              'of day over the previous 7 days. degraded: both of the last two points (20 min) below 0.85 of normal, or routing below 0.85; '
              'outage: below 0.6. Mostly fixed-line networks: mobile operators sit behind carrier NAT and rarely answer probes, so a '
-             'mobile-only shutdown can show as normal here (see /api/v1/internet for announced mobile restrictions). IODA points arrive '
+             'mobile-only shutdown can show as normal here (see /api/v1/internet for announced mobile restrictions). Checked 20 Nov-4 Dec 2026: '
+             '20 officially announced mobile restrictions or slowdowns (Penza, Sverdlovsk, North Ossetia, Kabardino-Balkaria, Dagestan) '
+             'moved active probing by at most 1.3% against the same evening and routing not at all, so normal here does not mean '
+             'mobile internet works. IODA points arrive '
              '10-30 min late. Region level, aggregate counts only. Data: IODA, Georgia Tech Internet Intelligence Lab, https://ioda.inetintel.cc.gatech.edu/')
 
 def load_conn():
@@ -692,6 +696,31 @@ def conn_api(path, q, meta):
         cnt = {k: sum(1 for x in regs.values() if x.get('status') == k) for k in ('normal', 'degraded', 'outage', 'no_data')}
         return {**base, 'counts': cnt, 'count': cnt['degraded'] + cnt['outage'], 'regions': rows,
                 'all': '/api/v1/connectivity?all=1'}
+    if path == '/api/v1/connectivity/stats':
+        try: d = min(15.0, max(0.1, float(q.get('days', ['7'])[0])))
+        except ValueError: return 400, {'error': 'bad days'}
+        t1 = now().timestamp(); t0 = t1 - d * 86400
+        rep = conn_stats.cached_replay(getattr(S, 'conn_ser', {}) or {}, getattr(S, 'conn_m', None))
+        st = conn_stats.stats(rep, t0, t1)
+        ts = lambda t: iso(dt.datetime.fromtimestamp(t, dt.timezone.utc)) if t else None
+        rows = []
+        for r, v in st.items():
+            if want and r not in want: continue
+            if not want and q.get('all', [''])[0] != '1' and not v['episodes']: continue
+            item = {'region': r, 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'), **v,
+                    'worst_at': ts(v['worst_at']), 'first_bad_at': ts(v['first_bad_at'])}
+            if L: item['name'] = S.names.get(r, {}).get(L)
+            rows.append(item)
+        rows.sort(key=lambda x: (-(x['hours_degraded'] + x['hours_outage']), x['region']))
+        return {**base, 'from': ts(t0), 'to': ts(t1), 'days': d, 'count': len(rows), 'regions': rows,
+                'regions_with_episodes': sum(1 for v in st.values() if v['episodes']),
+                'method': 'Replayed on the stored 10-minute series with the same rule as the live status: both of two consecutive '
+                          'points below 0.85 (degraded) or 0.6 (outage) of the same-time median of the previous 7 days. Each point stands '
+                          'for 10 minutes. IODA fills late points, so a replay can differ slightly from what /api/v1/connectivity showed '
+                          'live; live changes are in /api/v1/connectivity/history. hours_no_data is missing data (IODA gaps, under 3 days '
+                          'of baseline), not normal and not outage. Fixed-line view: mobile-only restrictions usually do not show here.',
+                'all': '/api/v1/connectivity/stats?all=1',
+                'caveat': 'IODA has no data for 26 Nov 11:50 - 30 Nov 04:10 UTC 2026, and the baseline needs 3 days after it'}
     if not want: return 400, {'error': 'give region=CODE[,CODE]', 'example': '/api/v1/connectivity/history?region=RU-KRS&days=2'}
     if len(want) > 10: return 400, {'error': 'at most 10 regions per call'}
     try: d = min(15.0, max(0.1, float(q.get('days', ['2'])[0])))
@@ -761,7 +790,7 @@ def api(path, q):
         if n and not filt_regions(q): out['api_notice'] = n
         return out
     if path in ('/api/v1/internet', '/api/v1/internet/history', '/api/v1/internet/stats'): return net_api(path, q, meta)
-    if path in ('/api/v1/connectivity', '/api/v1/connectivity/history'): return conn_api(path, q, meta)
+    if path in ('/api/v1/connectivity', '/api/v1/connectivity/history', '/api/v1/connectivity/stats'): return conn_api(path, q, meta)
     if path == '/api/v1/guidance': return {**meta, **alerts_guidance.table()}
     if path == '/api/v1/insights': return insights_api(q, meta)
     if path == '/api/v1/rules':
@@ -861,7 +890,7 @@ ENDPOINTS = ['/api/v1/status', '/api/v1/regions', '/api/v1/active', '/api/v1/reg
              '/api/v1/stats', '/api/v1/changes', '/api/v1/stream', '/api/v1/feed', '/api/v1/simple?region=CODE',
              '/api/v1/stats.csv', '/api/v1/history.csv?region=CODE', '/api/v1/calendar.ics?region=CODE',
              '/api/v1/internet', '/api/v1/internet/history', '/api/v1/internet/stats', '/api/v1/simple?region=CODE&what=internet',
-             '/api/v1/connectivity', '/api/v1/connectivity/history?region=CODE', '/api/v1/simple?region=CODE&what=connectivity',
+             '/api/v1/connectivity', '/api/v1/connectivity/history?region=CODE', '/api/v1/connectivity/stats', '/api/v1/simple?region=CODE&what=connectivity',
              '/api/v1/insights', '/api/v1/asof?t=ISO', '/api/v1/rules', '/api/v1/guidance', '/api/v1/changelog', '/api/v1/changelog.atom', '/api/v1/openapi.json', '/api/alerts/ (legacy)']
 
 def text_api(path, q):
@@ -1006,6 +1035,7 @@ def openapi():
         '/api/v1/internet/history': {'get': {'summary': 'Announced restriction intervals per region (ended_by: alert_cleared, expired, official_lift, superseded)', 'parameters': [P('region', 'region codes'), P('days', '0.1-30, default 7')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/internet/stats': {'get': {'summary': 'Hours under announced restrictions and number of announcements per region', 'parameters': [P('days', '0.1-30, default 7')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/connectivity': {'get': {'summary': 'Measured internet connectivity by region (IODA active probing + BGP vs own 7-day baseline): degraded / outage regions; all=1 lists every region', 'parameters': [P('region', 'region codes'), P('lang', 'ru or en'), P('all', '1 lists normal regions too')], 'responses': {'200': {'description': 'JSON'}}}},
+        '/api/v1/connectivity/stats': {'get': {'summary': 'Hours each region spent degraded / in outage by measurement (IODA), episodes, longest episode, worst ratio; replay of the live rule', 'parameters': [P('days', '0.1-15, default 7'), P('region', 'region codes'), P('all', '1 lists regions without episodes too'), P('lang', 'ru or en')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/connectivity/history': {'get': {'summary': '10-minute series of answering /24 blocks and routed blocks per region, and status changes', 'parameters': [P('region', 'region codes, required, up to 10'), P('days', '0.1-15, default 2')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/calendar.ics': {'get': {'summary': 'Alert intervals of the last 30 days as iCalendar (subscribe in a phone calendar)', 'parameters': [P('region', 'region codes', True), P('lang', 'ru (default) or en')], 'responses': {'200': {'description': 'text/calendar'}}}},
         '/api/v1/asof': {'get': {'summary': "What the map showed at a past moment t, and which rule version made it: the last 5-minute snapshot before t plus the live change records after it (exact to the second since 2 Dec 04:30Z; snapshot-only before, from 2 Nov). Per region: state, stale, from (snapshot|change), retracted_later when a later retraction cancelled what was shown, log_gap when the change log is missing a step. known=false when our recorder was down", 'parameters': [P('t', 'ISO time, e.g. 2026-12-03T21:00:00Z', True), reg], 'responses': ok}},

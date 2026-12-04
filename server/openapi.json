@@ -625,6 +625,54 @@
     }
    }
   },
+  "/api/v1/connectivity/stats": {
+   "get": {
+    "summary": "Hours each region spent degraded / in outage by measurement (IODA), episodes, longest episode, worst ratio; replay of the live rule",
+    "parameters": [
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "description": "0.1-15, default 7",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "region codes",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "all",
+      "in": "query",
+      "required": false,
+      "description": "1 lists regions without episodes too",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "lang",
+      "in": "query",
+      "required": false,
+      "description": "ru or en",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
   "/api/v1/connectivity/history": {
    "get": {
     "summary": "10-minute series of answering /24 blocks and routed blocks per region, and status changes",
