@@ -10,6 +10,7 @@ def free_port():
 
 def main():
     port, state = free_port(), tempfile.mkdtemp()
+    shutil.copy(os.path.join(HERE, 'example-data', 'rules.json'), state)   # /v1/rules reads $ALERTS_STATE_DIR/rules.json
     data = os.path.join(HERE, 'example-data')
     env = dict(os.environ, ALERTS_API_PORT=str(port), ALERTS_DATA_DIR=data, ALERTS_STATE_DIR=state,
                ALERTS_REGIONS_FILE=os.path.join(data, 'alerts-regions.json'),
@@ -25,7 +26,8 @@ def main():
         checks = {'status': 'json', 'regions': 'json', 'active': 'json', f'region/{region}': 'json',
                   f'history?region={region}&days=1': 'json', 'stats?days=1': 'json', 'changes': 'json',
                   'openapi.json': 'json', 'changelog': 'json', f'simple?region={region}': 'text',
-                  'feed': 'text', 'stats.csv?days=1': 'text', f'calendar.ics?region={region}': 'text'}
+                  'feed': 'text', 'stats.csv?days=1': 'text', f'calendar.ics?region={region}': 'text',
+                  'insights': 'json', 'rules': 'json', 'asof?t=2026-11-30T12:00:00Z': 'json'}
         fails = 0
         for path, kind in checks.items():
             try:

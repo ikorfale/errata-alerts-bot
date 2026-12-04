@@ -104,6 +104,15 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "guidance",
+      "in": "query",
+      "required": false,
+      "description": "1 adds a guidance object per region (see /api/v1/guidance)",
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "responses": {
@@ -115,7 +124,7 @@
   },
   "/api/v1/region/{code}": {
    "get": {
-    "summary": "One region, or up to 20 comma-joined codes (combined state + regions[]): state, hours 24 h / 7 d, recent intervals",
+    "summary": "One region, or up to 20 comma-joined codes (combined state + regions[]): state, hours 24 h / 7 d, recent intervals, guidance (meaning, what to do, caveats; lang=ru|en for one language)",
     "parameters": [
      {
       "name": "code",
@@ -124,8 +133,27 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "lang",
+      "in": "query",
+      "required": false,
+      "description": "ru or en: names and guidance in one language",
+      "schema": {
+       "type": "string"
+      }
      }
     ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
+  "/api/v1/guidance": {
+   "get": {
+    "summary": "What each state means, what to do, and every caveat (stale, relay, official lag, provisional...) in EN and RU",
     "responses": {
      "200": {
       "description": "JSON"
@@ -468,6 +496,165 @@
     }
    }
   },
+  "/api/v1/internet": {
+   "get": {
+    "summary": "Officially announced mobile-internet restrictions now, by region (restricted / possible); region=CODE[,CODE] returns those regions whatever their state",
+    "parameters": [
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "region codes",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "lang",
+      "in": "query",
+      "required": false,
+      "description": "ru or en",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "watched",
+      "in": "query",
+      "required": false,
+      "description": "1 lists every watched region",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
+  "/api/v1/internet/history": {
+   "get": {
+    "summary": "Announced restriction intervals per region (ended_by: alert_cleared, expired, official_lift, superseded)",
+    "parameters": [
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "region codes",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "description": "0.1-30, default 7",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
+  "/api/v1/internet/stats": {
+   "get": {
+    "summary": "Hours under announced restrictions and number of announcements per region",
+    "parameters": [
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "description": "0.1-30, default 7",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
+  "/api/v1/connectivity": {
+   "get": {
+    "summary": "Measured internet connectivity by region (IODA active probing + BGP vs own 7-day baseline): degraded / outage regions; all=1 lists every region",
+    "parameters": [
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "region codes",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "lang",
+      "in": "query",
+      "required": false,
+      "description": "ru or en",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "all",
+      "in": "query",
+      "required": false,
+      "description": "1 lists normal regions too",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
+  "/api/v1/connectivity/history": {
+   "get": {
+    "summary": "10-minute series of answering /24 blocks and routed blocks per region, and status changes",
+    "parameters": [
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "region codes, required, up to 10",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "description": "0.1-15, default 2",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
   "/api/v1/calendar.ics": {
    "get": {
     "summary": "Alert intervals of the last 30 days as iCalendar (subscribe in a phone calendar)",
@@ -494,6 +681,114 @@
     "responses": {
      "200": {
       "description": "text/calendar"
+     }
+    }
+   }
+  },
+  "/api/v1/asof": {
+   "get": {
+    "summary": "What the map showed at a past moment t, and which rule version made it: the last 5-minute snapshot before t plus the live change records after it (exact to the second since 2 Dec 04:30Z; snapshot-only before, from 2 Nov). Per region: state, stale, from (snapshot|change), retracted_later when a later retraction cancelled what was shown, log_gap when the change log is missing a step. known=false when our recorder was down",
+    "parameters": [
+     {
+      "name": "t",
+      "in": "query",
+      "required": true,
+      "description": "ISO time, e.g. 2026-12-03T21:00:00Z",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
+  "/api/v1/rules": {
+   "get": {
+    "summary": "Every version of the rules that turn channel posts into region states, with the time it went live (service restart, or commit time where no restart was logged), kind (source, ageing, parsing, resilience, filter, since, display) and the regions it touched; at=ISO gives the version in effect then",
+    "parameters": [
+     {
+      "name": "at",
+      "in": "query",
+      "required": false,
+      "description": "ISO time",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "one region code: only versions that touched it or all regions",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
+  "/api/v1/insights": {
+   "get": {
+    "summary": "Daily analysis by errata: the last complete Moscow day per region against its own 21-day normal (label: highest_28d, above_normal, usual, below_normal, quiet), 7-day trend, usual alert hours (Moscow), median alert length, headlines EN/RU. Rebuilt after Moscow midnight, valid until valid_until",
+    "parameters": [
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "lang",
+      "in": "query",
+      "required": false,
+      "description": "ru or en: headlines as one text field",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "date",
+      "in": "query",
+      "required": false,
+      "description": "YYYY-MM-DD: an archived day",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "full",
+      "in": "query",
+      "required": false,
+      "description": "1 also lists regions with no alerts at all",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
      }
     }
    }

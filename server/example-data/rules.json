@@ -1,0 +1,730 @@
+{
+ "generated": "2026-12-04T12:17:50Z",
+ "count": 34,
+ "journal_since": "2026-11-29T02:01:38Z",
+ "about": "Each row is one version of the rules that turn channel posts into the map's region states. A snapshot or answer taken at time T was produced by the last version with at <= T. basis=restart: the builder service started with this code at 'at'; basis=commit: no start was logged near the commit (the service journal reaches back to journal_since), so 'at' is the commit time (before the journal); basis=next_restart: no deploy near the commit, so it went live at the next start; basis=pending: committed but not yet loaded by the service, never used as the version in effect. Use id (the full commit hash) to refer to a version; version numbers are for display and may shift. at_window brackets the commit and the chosen start. Commits that changed only comments are left out. Text is the commit subject; bilingual explanations are in /v1/changelog.",
+ "rules": [
+  {
+   "id": "772ea1b57a885271b1b594b7d30bc3ec681a5b66",
+   "at": "2026-10-19T01:34:05Z",
+   "scope": "all",
+   "mentions": [],
+   "at_window": [
+    "2026-10-19T01:34:05Z",
+    "2026-10-19T01:34:05Z"
+   ],
+   "basis": "commit",
+   "commit": "772ea1b",
+   "committed_at": "2026-10-19T01:34:05Z",
+   "file": "api/alerts.js",
+   "kind": "initial",
+   "regions": [],
+   "en": "Live air-raid alert map (/alerts/): declared UAV/missile danger and all-clear by region, official channels, what to do",
+   "version": 1
+  },
+  {
+   "id": "feafac04a351ffbee61161b8cb561575be363aa4",
+   "at": "2026-10-19T09:35:49Z",
+   "scope": "all",
+   "mentions": [],
+   "at_window": [
+    "2026-10-19T09:35:49Z",
+    "2026-10-19T09:35:49Z"
+   ],
+   "basis": "commit",
+   "commit": "feafac0",
+   "committed_at": "2026-10-19T09:35:49Z",
+   "file": "api/alerts.js",
+   "kind": "parsing",
+   "regions": [],
+   "en": "read up to 26 pages, ignore partial all-clears, split multi-paragraph posts; audit vs 3 official channels",
+   "version": 2
+  },
+  {
+   "id": "c2ef7f7629d07326a759ae9d155632697f062c3f",
+   "at": "2026-10-19T09:37:58Z",
+   "scope": "all",
+   "mentions": [],
+   "at_window": [
+    "2026-10-19T09:37:58Z",
+    "2026-10-19T09:37:58Z"
+   ],
+   "basis": "commit",
+   "commit": "c2ef7f7",
+   "committed_at": "2026-10-19T09:37:58Z",
+   "file": "api/alerts.js",
+   "kind": "ageing",
+   "regions": [],
+   "en": "fold only the 12 h window, so a relayed alert with no all-clear drops off at 12 h instead of at a page boundary",
+   "version": 3
+  },
+  {
+   "id": "3ce4f1e9926febe0634a3608fc9ec7a256e1107e",
+   "at": "2026-11-13T04:53:54Z",
+   "scope": "all",
+   "mentions": [],
+   "at_window": [
+    "2026-11-13T04:53:54Z",
+    "2026-11-13T04:53:54Z"
+   ],
+   "basis": "commit",
+   "commit": "3ce4f1e",
+   "committed_at": "2026-11-13T04:53:54Z",
+   "file": "api/alerts.js",
+   "kind": "display",
+   "regions": [],
+   "en": "Alerts page: missile banner, missile history and chart layer, stale regions folded away",
+   "version": 4
+  },
+  {
+   "id": "a114f17f8dd81ce003357bcb44ea3075a1b982fd",
+   "at": "2026-11-14T07:14:55Z",
+   "scope": "regions",
+   "mentions": [
+    "RU-KRS",
+    "RU-PNZ",
+    "RU-TUL",
+    "RU-VOR"
+   ],
+   "at_window": [
+    "2026-11-14T07:14:55Z",
+    "2026-11-14T07:14:55Z"
+   ],
+   "basis": "commit",
+   "commit": "a114f17",
+   "committed_at": "2026-11-14T07:14:55Z",
+   "file": "api/alerts.js",
+   "kind": "source",
+   "regions": [
+    "RU-KRS",
+    "RU-PNZ",
+    "RU-TUL",
+    "RU-VOR"
+   ],
+   "en": "official regional channels decide Kursk, Tula, Penza, Voronezh",
+   "version": 5
+  },
+  {
+   "id": "56abbee1b6180ccac62c9ed71c64afafdc571e23",
+   "at": "2026-11-14T12:37:07Z",
+   "scope": "regions",
+   "mentions": [
+    "RU-KB",
+    "RU-ORE",
+    "RU-STA",
+    "RU-TYU",
+    "UA-40"
+   ],
+   "at_window": [
+    "2026-11-14T12:37:07Z",
+    "2026-11-14T12:37:07Z"
+   ],
+   "basis": "commit",
+   "commit": "56abbee",
+   "committed_at": "2026-11-14T12:37:07Z",
+   "file": "api/alerts.js",
+   "kind": "source",
+   "regions": [
+    "RU-KB",
+    "RU-ORE",
+    "RU-STA",
+    "RU-TYU",
+    "UA-40"
+   ],
+   "en": "official channels for Stavropol, Kabardino-Balkaria, Orenburg, Tyumen, Sevastopol; API v2 with docs",
+   "version": 6
+  },
+  {
+   "id": "0e51184c7cbe6ce843b0fae3efa3650445940544",
+   "at": "2026-11-24T04:49:21Z",
+   "scope": "all",
+   "mentions": [],
+   "at_window": [
+    "2026-11-24T04:49:21Z",
+    "2026-11-24T04:49:21Z"
+   ],
+   "basis": "commit",
+   "commit": "0e51184",
+   "committed_at": "2026-11-24T04:49:21Z",
+   "file": "api/alerts.js",
+   "kind": "freshness",
+   "regions": [],
+   "en": "live layer — 12 h history cached 4 min, newest page per channel on every answer; public cache 15 s, app polls every 15 s",
+   "version": 7
+  },
+  {
+   "id": "8f67dca35e096988acb90d8033ab3813fbd7856b",
+   "at": "2026-11-26T07:49:59Z",
+   "scope": "all",
+   "mentions": [],
+   "at_window": [
+    "2026-11-26T07:49:59Z",
+    "2026-11-26T07:49:59Z"
+   ],
+   "basis": "commit",
+   "commit": "8f67dca",
+   "committed_at": "2026-11-26T07:49:59Z",
+   "file": "api/alerts.js",
+   "kind": "ageing",
+   "regions": [],
+   "en": "official regimes also turn 'unconfirmed' after 4 h without a word; a governor's 'regime continues' post counts as confirmation",
+   "version": 8
+  },
+  {
+   "id": "71882caf1ded019aa57380022b22a5c681ca018f",
+   "at": "2026-11-26T09:24:20Z",
+   "scope": "regions",
+   "mentions": [
+    "RU-ORL"
+   ],
+   "at_window": [
+    "2026-11-26T09:24:20Z",
+    "2026-11-26T09:24:20Z"
+   ],
+   "basis": "commit",
+   "commit": "71882ca",
+   "committed_at": "2026-11-26T09:24:20Z",
+   "file": "api/alerts.js",
+   "kind": "source",
+   "regions": [
+    "RU-ORL"
+   ],
+   "en": "Orel missile danger from the governor's MAX page (only: ['m'], per-kind merge, relays keep UAV)",
+   "version": 9
+  },
+  {
+   "id": "7ca169cb61551fd74a6f283e8fd4b2ece872bf55",
+   "at": "2026-11-26T14:18:00Z",
+   "scope": "regions",
+   "mentions": [
+    "UA-43"
+   ],
+   "at_window": [
+    "2026-11-26T14:18:00Z",
+    "2026-11-26T14:18:00Z"
+   ],
+   "basis": "commit",
+   "commit": "7ca169c",
+   "committed_at": "2026-11-26T14:18:00Z",
+   "file": "api/alerts.js",
+   "kind": "source",
+   "regions": [
+    "UA-43"
+   ],
+   "en": "MChS Crimea (MAX) decides missile danger in Crimea; relays keep UAV",
+   "version": 10
+  },
+  {
+   "id": "0c94e1eb2c4909ae85d316d43d268fd4d87e380e",
+   "at": "2026-11-26T15:35:56Z",
+   "scope": "regions",
+   "mentions": [
+    "UA-43"
+   ],
+   "at_window": [
+    "2026-11-26T15:35:56Z",
+    "2026-11-26T15:35:56Z"
+   ],
+   "basis": "commit",
+   "commit": "0c94e1e",
+   "committed_at": "2026-11-26T15:35:56Z",
+   "file": "api/alerts.js",
+   "kind": "source",
+   "regions": [
+    "UA-43"
+   ],
+   "en": "MChS Crimea decides UAV as well as missile (cleared UAV 11:06Z while a relay kept it on)",
+   "version": 11
+  },
+  {
+   "id": "43758965f4453db0ef97e398a9bd26565684bc37",
+   "at": "2026-11-28T14:12:01Z",
+   "scope": "all",
+   "mentions": [],
+   "at_window": [
+    "2026-11-28T14:12:01Z",
+    "2026-11-28T14:12:01Z"
+   ],
+   "basis": "commit",
+   "commit": "4375896",
+   "committed_at": "2026-11-28T14:12:01Z",
+   "file": "api/alerts.js",
+   "kind": "display",
+   "regions": [],
+   "en": "Alert map: advisory MChS all-clear note in 7 relay-decided regions (never clears the region)",
+   "version": 12
+  },
+  {
+   "id": "cd1a7c158569202780800b5f21a457a0327f6b67",
+   "at": "2026-11-28T19:24:55Z",
+   "scope": "regions",
+   "mentions": [
+    "RU-LIP"
+   ],
+   "at_window": [
+    "2026-11-28T19:24:55Z",
+    "2026-11-28T19:24:55Z"
+   ],
+   "basis": "commit",
+   "commit": "cd1a7c1",
+   "committed_at": "2026-11-28T19:24:55Z",
+   "file": "api/alerts.js",
+   "kind": "source",
+   "regions": [
+    "RU-LIP"
+   ],
+   "en": "Lipetsk decided by its official 112 channel on MAX (strict wording guard); a post may clear one kind and keep another",
+   "version": 13
+  },
+  {
+   "id": "09a4d8c0d56e75afec0edf2d62d54992f220868c",
+   "at": "2026-11-29T13:11:16Z",
+   "scope": "regions",
+   "mentions": [
+    "RU-ORL"
+   ],
+   "at_window": [
+    "2026-11-29T13:11:16Z",
+    "2026-11-29T13:12:41Z"
+   ],
+   "basis": "restart",
+   "commit": "09a4d8c",
+   "committed_at": "2026-11-29T13:12:41Z",
+   "file": "api/alerts.js",
+   "kind": "source",
+   "regions": [
+    "RU-ORL"
+   ],
+   "en": "Orel missile rule reads MChS Orel on MAX (governor's page 404 to scripts); tested on 27-29.11 archive 3/3",
+   "version": 14
+  },
+  {
+   "id": "8e52ef1e80fc0ba05dbe6f2d5aaac61c921d1ec1",
+   "at": "2026-11-30T07:53:19Z",
+   "scope": "all",
+   "mentions": [],
+   "at_window": [
+    "2026-11-30T07:53:19Z",
+    "2026-11-30T07:53:28Z"
+   ],
+   "basis": "restart",
+   "commit": "8e52ef1",
+   "committed_at": "2026-11-30T07:53:28Z",
+   "file": "api/alerts.js",
+   "kind": "filter",
+   "regions": [],
+   "en": "ignore channel-ad posts with 5+ @handles (30.11 ad lit Moscow region, Kamchatka, Sakhalin)",
+   "version": 15
+  },
+  {
+   "id": "301472d604ff9da7637d9e6fb8da0ba32c5b1f0d",
+   "at": "2026-11-30T17:55:00Z",
+   "scope": "regions",
+   "mentions": [
+    "RU-KLU"
+   ],
+   "at_window": [
+    "2026-11-30T17:54:51Z",
+    "2026-11-30T17:55:00Z"
+   ],
+   "basis": "restart",
+   "commit": "301472d",
+   "committed_at": "2026-11-30T17:54:51Z",
+   "file": "api/alerts.js",
+   "kind": "source",
+   "regions": [
+    "RU-KLU"
+   ],
+   "en": "Kaluga decided by MChS Kaluga on MAX (fixed-word UAV+missile set/clear; 25-30.11 backtest: all regime posts parsed, relays overstayed 4.9 h once and missed 3 missile regimes)",
+   "version": 16
+  },
+  {
+   "id": "fdfffcfd24ba351bb58919de99e7829b1da0c54b",
+   "at": "2026-11-30T23:02:20Z",
+   "scope": "all",
+   "mentions": [],
+   "at_window": [
+    "2026-11-30T23:02:20Z",
+    "2026-11-30T23:02:34Z"
+   ],
+   "basis": "restart",
+   "commit": "fdfffcf",
+   "committed_at": "2026-11-30T23:02:34Z",
+   "file": "api/alerts.js",
+   "kind": "resilience",
+   "regions": [],
+   "en": "reuse the last good official-channel read for 10 min when a fetch fails",
+   "version": 17
+  },
+  {
+   "id": "890bfcf3fbcee2f6e12be02bf2417137ded87393",
+   "at": "2026-11-30T23:44:43Z",
+   "scope": "all",
+   "mentions": [],
+   "at_window": [
+    "2026-11-30T23:44:42Z",
+    "2026-11-30T23:44:43Z"
+   ],
+   "basis": "restart",
+   "commit": "890bfcf",
+   "committed_at": "2026-11-30T23:44:42Z",
+   "file": "api/alerts.js",
+   "kind": "resilience",
+   "regions": [],
+   "en": "an empty or regressed official read falls back to the last good read; log why a channel stops deciding",
+   "version": 18
+  },
+  {
+   "id": "d98714b28292d406b71d63bbede036cfba6d62a6",
+   "at": "2026-12-01T06:15:54Z",
+   "scope": "all",
+   "mentions": [
+    "RU-LIP"
+   ],
+   "at_window": [
+    "2026-12-01T06:15:54Z",
+    "2026-12-01T06:16:08Z"
+   ],
+   "basis": "restart",
+   "commit": "d98714b",
+   "committed_at": "2026-12-01T06:16:08Z",
+   "file": "api/alerts.js",
+   "kind": "resilience",
+   "regions": [],
+   "en": "retry max.ru twice when the page parses to 0 posts (Lipetsk flapped to stale relay state 03:20-05:43Z 01.12)",
+   "version": 19
+  },
+  {
+   "id": "8875b7b3ee32b62df4158bb95b8d1f6a2fcb67cf",
+   "at": "2026-12-01T06:18:00Z",
+   "scope": "regions",
+   "mentions": [
+    "RU-RYA"
+   ],
+   "at_window": [
+    "2026-12-01T06:18:00Z",
+    "2026-12-01T06:20:21Z"
+   ],
+   "basis": "restart",
+   "commit": "8875b7b",
+   "committed_at": "2026-12-01T06:20:21Z",
+   "file": "api/alerts.js",
+   "kind": "source",
+   "regions": [
+    "RU-RYA"
+   ],
+   "en": "MChS Ryazan on MAX decides Ryazan UAV regimes (only: u, strict); relays kept 3 of 6 regimes on 2.4-4.3 h after its all-clear (24.11-01.12)",
+   "version": 20
+  },
+  {
+   "id": "e11b092d2a5db1098bbcbdd4a3ae8e5072ec1777",
+   "at": "2026-12-01T09:29:24Z",
+   "scope": "regions",
+   "mentions": [
+    "RU-NIZ",
+    "RU-VLA"
+   ],
+   "at_window": [
+    "2026-12-01T09:29:24Z",
+    "2026-12-01T09:29:24Z"
+   ],
+   "basis": "restart",
+   "commit": "e11b092",
+   "committed_at": "2026-12-01T09:29:24Z",
+   "file": "api/alerts.js",
+   "kind": "source",
+   "regions": [
+    "RU-NIZ",
+    "RU-VLA"
+   ],
+   "en": "official UAV rules for Vladimir and Nizhny MChS (MAX); persist last good official read across restarts",
+   "version": 21
+  },
+  {
+   "id": "c002d6d612e8bb7b15ac1a8a3c4f00e921a3e9ba",
+   "at": "2026-12-01T09:38:45Z",
+   "scope": "regions",
+   "mentions": [
+    "RU-PSK",
+    "RU-SAM",
+    "RU-TAM",
+    "RU-ULY"
+   ],
+   "at_window": [
+    "2026-12-01T09:37:26Z",
+    "2026-12-01T09:38:45Z"
+   ],
+   "basis": "restart",
+   "commit": "c002d6d",
+   "committed_at": "2026-12-01T09:37:26Z",
+   "file": "api/alerts.js",
+   "kind": "source",
+   "regions": [
+    "RU-PSK",
+    "RU-SAM",
+    "RU-TAM",
+    "RU-ULY"
+   ],
+   "en": "official rules for Ulyanovsk, Samara, Tambov, Pskov MChS (MAX)",
+   "version": 22
+  },
+  {
+   "id": "aee83e5cae26ef93daf84d911280054fc82b4012",
+   "at": "2026-12-01T09:40:57Z",
+   "scope": "regions",
+   "mentions": [
+    "RU-AST",
+    "RU-BA",
+    "RU-CU",
+    "RU-KL",
+    "RU-LEN",
+    "RU-NGR"
+   ],
+   "at_window": [
+    "2026-12-01T09:40:57Z",
+    "2026-12-01T09:42:25Z"
+   ],
+   "basis": "restart",
+   "commit": "aee83e5",
+   "committed_at": "2026-12-01T09:42:25Z",
+   "file": "api/alerts.js",
+   "kind": "source",
+   "regions": [
+    "RU-AST",
+    "RU-BA",
+    "RU-CU",
+    "RU-KL",
+    "RU-LEN",
+    "RU-NGR"
+   ],
+   "en": "official rules for Kalmykia, Bashkortostan, Chuvashia, Novgorod, Astrakhan, Leningrad; strict guard reads only air-danger openings",
+   "version": 23
+  },
+  {
+   "id": "5a62f026292dd39840b5882d1dd6f552a85fc76e",
+   "at": "2026-12-01T14:48:37Z",
+   "scope": "regions",
+   "mentions": [
+    "UA-43"
+   ],
+   "at_window": [
+    "2026-12-01T14:47:31Z",
+    "2026-12-01T14:48:37Z"
+   ],
+   "basis": "restart",
+   "commit": "5a62f02",
+   "committed_at": "2026-12-01T14:47:31Z",
+   "file": "api/alerts.js",
+   "kind": "parsing",
+   "regions": [
+    "UA-43"
+   ],
+   "en": "Crimea: read the combined 'missile and UAV' all-clear (missed 01.12 00:37Z, false alerts until 13:52Z)",
+   "version": 24
+  },
+  {
+   "id": "27c501e9dee7b08bfea8343e374d2fbbd7e4ea01",
+   "at": "2026-12-01T14:48:37Z",
+   "scope": "all",
+   "mentions": [],
+   "at_window": [
+    "2026-12-01T14:48:37Z",
+    "2026-12-01T14:49:12Z"
+   ],
+   "basis": "restart",
+   "commit": "27c501e",
+   "committed_at": "2026-12-01T14:49:12Z",
+   "file": "api/alerts.js",
+   "kind": "ageing",
+   "regions": [],
+   "en": "Official alerts: stale after 8 h of silence, or 4 h when relays no longer show the region (task 843: 39/94 genuine regimes were hatched at 4 h)",
+   "version": 25
+  },
+  {
+   "id": "6014737dc8e127cfd73cfcf0f26e67943bd70f74",
+   "at": "2026-12-01T18:03:00Z",
+   "scope": "all",
+   "mentions": [
+    "RU-KLU"
+   ],
+   "at_window": [
+    "2026-12-01T18:02:59Z",
+    "2026-12-01T18:03:00Z"
+   ],
+   "basis": "restart",
+   "commit": "6014737",
+   "committed_at": "2026-12-01T18:02:59Z",
+   "file": "api/alerts.js",
+   "kind": "ageing",
+   "regions": [],
+   "en": "Official regimes: age per kind (a missile set/clear no longer keeps a UAV regime fresh); a kind silent 12 h drops unless relays show it fresh (Kaluga UAV 30.11 20:17Z on 22 h)",
+   "version": 26
+  },
+  {
+   "id": "07ce145d87550ad84453300283874a0e2602b75c",
+   "at": "2026-12-01T18:06:10Z",
+   "scope": "all",
+   "mentions": [
+    "RU-KLU"
+   ],
+   "at_window": [
+    "2026-12-01T18:06:09Z",
+    "2026-12-01T18:06:10Z"
+   ],
+   "basis": "restart",
+   "commit": "07ce145",
+   "committed_at": "2026-12-01T18:06:09Z",
+   "file": "api/alerts.js",
+   "kind": "ageing",
+   "regions": [],
+   "en": "Official regimes: drop a silent kind after 16 h, not 12 (2 of 96 genuine Kaluga UAV regimes ran 12.6 and 15.1 h without a word)",
+   "version": 27
+  },
+  {
+   "id": "0428732e7438c6e536d24de50d0db40ff5101d45",
+   "at": "2026-12-01T18:11:58Z",
+   "scope": "regions",
+   "mentions": [
+    "RU-KRS"
+   ],
+   "at_window": [
+    "2026-12-01T18:11:57Z",
+    "2026-12-01T18:11:58Z"
+   ],
+   "basis": "restart",
+   "commit": "0428732",
+   "committed_at": "2026-12-01T18:11:57Z",
+   "file": "api/alerts.js",
+   "kind": "ageing",
+   "regions": [
+    "RU-KRS"
+   ],
+   "en": "Kursk: city-level UAV danger posts re-declare the region's UAV regime (keeps a days-long regime from ageing out)",
+   "version": 28
+  },
+  {
+   "id": "2456414197debcd1775793a8aafcff61ebc7e345",
+   "at": "2026-12-02T00:14:21Z",
+   "scope": "all",
+   "mentions": [
+    "RU-KLU"
+   ],
+   "at_window": [
+    "2026-12-02T00:14:21Z",
+    "2026-12-02T00:15:51Z"
+   ],
+   "basis": "restart",
+   "commit": "2456414",
+   "committed_at": "2026-12-02T00:15:51Z",
+   "file": "api/alerts.js",
+   "kind": "since",
+   "regions": [],
+   "en": "a kind kept only by fresh relays takes the relay's since/source (Kaluga showed official since 30.11 for 28 h)",
+   "version": 29
+  },
+  {
+   "id": "fab903b4a57c487277cc89b1f194f0c94c2745b3",
+   "at": "2026-12-02T18:33:47Z",
+   "scope": "regions",
+   "mentions": [
+    "RU-VGG"
+   ],
+   "at_window": [
+    "2026-12-02T18:33:47Z",
+    "2026-12-02T18:34:49Z"
+   ],
+   "basis": "restart",
+   "commit": "fab903b",
+   "committed_at": "2026-12-02T18:34:49Z",
+   "file": "api/alerts.js",
+   "kind": "source",
+   "regions": [
+    "RU-VGG"
+   ],
+   "en": "Volgograd official rule (MChS Volgograd on MAX, UAV+missile) #895",
+   "version": 30
+  },
+  {
+   "id": "8530afea97b1f6b35463486db98a0d3d683d0e6b",
+   "at": "2026-12-03T18:41:05Z",
+   "scope": "regions",
+   "mentions": [
+    "RU-TA"
+   ],
+   "at_window": [
+    "2026-12-03T18:41:05Z",
+    "2026-12-03T18:41:31Z"
+   ],
+   "basis": "restart",
+   "commit": "8530afe",
+   "committed_at": "2026-12-03T18:41:31Z",
+   "file": "api/alerts.js",
+   "kind": "source",
+   "regions": [
+    "RU-TA"
+   ],
+   "en": "Tatarstan official UAV rule (MChS Tatarstan on MAX, strict) after relay-lag audit",
+   "version": 31
+  },
+  {
+   "id": "82da6866061bb5c91411108bbcec9cc12695f17a",
+   "at": "2026-12-03T18:42:51Z",
+   "scope": "regions",
+   "mentions": [
+    "RU-ORL"
+   ],
+   "at_window": [
+    "2026-12-03T18:42:51Z",
+    "2026-12-03T18:43:29Z"
+   ],
+   "basis": "restart",
+   "commit": "82da686",
+   "committed_at": "2026-12-03T18:43:29Z",
+   "file": "api/alerts.js",
+   "kind": "source",
+   "regions": [
+    "RU-ORL"
+   ],
+   "en": "Orel MChS decides UAV and aviation too (was missile only)",
+   "version": 32
+  },
+  {
+   "id": "extra-2026-12-04T06:11:34Z",
+   "at": "2026-12-04T06:11:34Z",
+   "mentions": [],
+   "scope": "all",
+   "at_window": [
+    "2026-12-04T06:11:34Z",
+    "2026-12-04T06:11:34Z"
+   ],
+   "basis": "restart",
+   "commit": null,
+   "committed_at": null,
+   "file": "tools/alerts_static.js",
+   "kind": "since",
+   "regions": [],
+   "en": "An alert's 'since' no longer slides forward after 12 h: the builder carries the earlier start from the previous answer (180 such long runs in Nov-Dec).",
+   "ru": "Начало тревоги (since) больше не сползает вперёд после 12 часов: сборщик переносит раннее начало из предыдущего ответа (180 таких длинных режимов в ноябре–декабре).",
+   "changelog_date": "2026-12-04",
+   "version": 33
+  },
+  {
+   "id": "0152e1f9a42bee51aae71c9333f35ad87dbe9ad0",
+   "at": "2026-12-04T12:16:12Z",
+   "scope": "all",
+   "mentions": [],
+   "at_window": [
+    "2026-12-04T12:16:12Z",
+    "2026-12-04T12:16:53Z"
+   ],
+   "basis": "restart",
+   "commit": "0152e1f",
+   "committed_at": "2026-12-04T12:16:53Z",
+   "file": "api/alerts.js",
+   "kind": "other",
+   "regions": [],
+   "en": "declared_at from the official post text (anchored wordings, regional zone, 0-180 min) and cleared_declared (#957)",
+   "version": 34
+  }
+ ]
+}
