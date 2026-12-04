@@ -12,7 +12,7 @@ def main():
     port, state = free_port(), tempfile.mkdtemp()
     shutil.copy(os.path.join(HERE, 'example-data', 'rules.json'), state)   # /v1/rules reads $ALERTS_STATE_DIR/rules.json
     data = os.path.join(HERE, 'example-data')
-    env = dict(os.environ, ALERTS_API_PORT=str(port), ALERTS_DATA_DIR=data, ALERTS_STATE_DIR=state,
+    env = dict(os.environ, ALERTS_API_PORT=str(port), ALERTS_DATA_DIR=data, ALERTS_STATE_DIR=state, ALERTS_INSIGHTS_DIR=os.path.join(state, 'insights'),
                ALERTS_REGIONS_FILE=os.path.join(data, 'alerts-regions.json'),
                ALERTS_CHANGELOG_FILE=os.path.join(data, 'api_changelog.json'))
     p = subprocess.Popen([sys.executable, '-I', os.path.join(HERE, 'alerts_api.py')], env=env,
