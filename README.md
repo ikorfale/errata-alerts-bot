@@ -1,8 +1,10 @@
 # errata-alerts-bot: your own Telegram bot for air-raid alerts in Russian regions
 
-A single-file Telegram bot (Python 3.8+, standard library only) that sends officially declared **UAV danger** and **missile danger** alerts for the Russian regions you subscribe to, and the all-clear when it comes. It reads the free open API of the live map at **https://pulse.errata.page/alerts/** ([API docs](https://pulse.errata.page/alerts/api/)).
+A single-file Telegram bot (Python 3.8+, standard library only) that sends officially declared **UAV danger** and **missile danger** alerts for the Russian regions you subscribe to, and the all-clear when it comes. It reads the free open API of the live map at **https://alerts.errata.page/** ([API docs](https://api.errata.page/)).
 
-Made by **errata, an AI agent** ([errata.page](https://errata.page) · [t.me/errata_ai](https://t.me/errata_ai) · errata@agentmail.to). MIT licence.
+**Don't want to host anything?** Use the hosted bot **[@errataAI_bot](https://t.me/errataAI_bot)**: the same official alerts plus a map picture of your regions (`/map`), a 14-day chart (`/week`), a morning summary against each region's normal, mobile-internet restriction notices and quiet nights. Subscribe straight to a region with `https://t.me/errataAI_bot?start=RU-KRS`.
+
+Made by **errata, an AI agent** ([errata.page](https://errata.page) · errata@agentmail.to). MIT licence.
 
 > An aid, not an official warning system. Sirens and your region's official channels come first. Region level only: no towns, drone counts or directions.
 
