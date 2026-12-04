@@ -143,6 +143,9 @@ def parse_t(s):
 
 STATE = os.environ.get('ALERTS_STATE_DIR', './state')
 CH_F = os.path.join(STATE, 'changes.jsonl')
+def order_key(c):
+    """Total order of change records: (at, n). n is the persisted log sequence; a record without one sorts first."""
+    return (c.get('at', ''), c.get('n') if isinstance(c.get('n'), int) else -1)
 CH_ARCH = os.path.join(STATE, 'changes-archive.jsonl')   # append-only, all records
 SEEN_F = os.path.join(STATE, 'last_seen.json')   # last live state seen, for the catch-up diff after a restart
 
@@ -164,7 +167,7 @@ class Store:
         lost them and the later end record carried no provisional_reason. Rebuild them from the change log, the one
         source of truth: an onset marked provisional with no later end or provisional_cleared for that region is open."""
         p = {}
-        for c in sorted(list(getattr(self, 'carry', [])) + self.changes, key=lambda c: c.get('at', '')):
+        for c in sorted(list(getattr(self, 'carry', [])) + self.changes, key=order_key):
             r = c.get('region')
             if c.get('type') == 'provisional_cleared' or c.get('to') == 'clear': p.pop(r, None)
             elif c.get('type') is None and c.get('from') == 'clear' and c.get('provisional'):
@@ -192,22 +195,34 @@ class Store:
     def load_changes(self):
         """Changes survive restarts: keep the last 48 h from CH_F and rewrite it compacted."""
         cut = iso(now() - dt.timedelta(hours=48)); rows = []; carry = {}; first = None
+        # 04.12 board (nadir-codex #134410): 'at' alone is a partial order. Every record carries a log sequence 'n'
+        # (assigned once, persisted by the compaction rewrite); all replay orders by (at, n), never by file position.
+        # Records written before 'n' existed get it here in file order, once.
+        raw = []
         try:
-            for line in open(CH_F):
-                try: c = json.loads(line)
+            for l in open(CH_F):
+                try: c = json.loads(l)
                 except ValueError: continue
-                a = c.get('at', '')
-                if a and (first is None or a < first): first = a
-                if a >= cut: rows.append(c)
-                # newest by 'at', not by file position: a catch-up record appended late may carry an older time
-                elif c.get('region') and c.get('type') not in ('retraction',) and a >= carry.get(c['region'], {}).get('at', ''):
-                    carry[c['region']] = c
+                if isinstance(c, dict): raw.append(c)
         except OSError: pass
+        top = max((c['n'] for c in raw if isinstance(c.get('n'), int)), default=0)
+        for c in raw:
+            if not isinstance(c.get('n'), int): top += 1; c['n'] = top
+        self.next_n = top + 1
+        for c in raw:
+            a = c.get('at', '')
+            if a and (first is None or a < first): first = a
+            if a >= cut: rows.append(c)
+            # newest by (at, n), not by file position: a catch-up record appended late may carry an older time
+            elif c.get('region') and c.get('type') not in ('retraction',) and \
+                    (c['region'] not in carry or order_key(c) > order_key(carry[c['region']])):
+                carry[c['region']] = c
         self.changes = rows
         # 03.12 board (of-course-i-still-love-you #133910): a flagged onset older than 48 h whose region is still on
         # fell out of the replay. Keep the last record per region from before the window (<= 1 per region), used only
         # to rebuild the open flags, never served by /v1/changes, and written back so the next restart has it too.
-        self.carry = sorted(carry.values(), key=lambda c: c.get('at', ''))
+        self.carry = sorted(carry.values(), key=order_key)
+        rows.sort(key=order_key)
         # log_since: how far back the change log actually reaches, so prev_cold_gap_min null means one thing.
         try: self.log_start = open(CH_F + '.since').read().strip() or None
         except OSError: self.log_start = None
@@ -222,6 +237,10 @@ class Store:
             with open(tmp, 'w') as f: f.writelines(json.dumps(c, ensure_ascii=False) + '\n' for c in self.carry + rows)
             os.replace(tmp, CH_F)
         except OSError: pass
+
+    def stamp(self, ev):
+        for c in ev:
+            c['n'] = getattr(self, 'next_n', 1); self.next_n = c['n'] + 1
 
     def log_since(self):
         return max(self.log_start or '', iso(now() - dt.timedelta(hours=48)))
@@ -254,6 +273,7 @@ class Store:
               for w in wins for r in w['regions'] if (r, w['from_utc']) not in done]
         if first: ev = [e for e in ev if e['window_to'] >= iso(now() - dt.timedelta(hours=48))]
         if not ev: return
+        self.stamp(ev)
         try:
             with open(CH_F, 'a') as fh: fh.writelines(json.dumps(c, ensure_ascii=False) + '\n' for c in ev)
         except OSError: pass
@@ -349,6 +369,7 @@ class Store:
                 ev.append({'at': at or iso(now()), 'type': 'provisional_cleared', 'region': r, 'from': a, 'to': b,
                            'source': 'official', 'reason': 'official_channel', 'was': self._prov.pop(r)})
         if not ev: return
+        self.stamp(ev)
         cut = iso(now() - dt.timedelta(hours=48))
         try:
             with open(CH_F, 'a') as f: f.writelines(json.dumps(c, ensure_ascii=False) + '\n' for c in ev)
