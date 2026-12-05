@@ -575,8 +575,11 @@ NET_NOTE = ('Mobile-internet restrictions as announced by official regional chan
             'Officials rarely announce the end, so an announcement made with an alert ends when that alert ends (ended_by=alert_cleared), '
             'otherwise after 12 h (expired) or on an official lift post (official_lift). clear means no current official announcement, '
             'not that mobile internet works: many regions restrict without announcing. Not a measurement of connectivity. '
-            'source_status: ok = at least one of the region\'s official sources was read in the last 30 min; stale/never = '
-            'none was, so clear there means unknown, not quiet.')
+            'source_status: ok = at least one of the region\'s official sources was read successfully (page fetched, posts parsed) '
+            'in the last 30 min; stale/never = none was, so clear there means unknown, not quiet. ok is collector health, not a '
+            'fresh confirmation by the authority. source_newest_post_at = the newest post seen on any of the region\'s sources '
+            'in those reads: the age of the data. Quiet channels post rarely, so an old value is normal; it should never be '
+            'older than a post you saw elsewhere.')
 
 def load_net():
     try: m = os.path.getmtime(NET_F)
@@ -598,7 +601,8 @@ def net_state(r):
     cur = (j.get('regions') or {}).get(r)
     # 05.12 (nadir-codex #134904): source health beside the state, so 'clear' from a dead source is not read as quiet
     sh = (j.get('source_health') or {}).get(r) or {}
-    src = {'source_status': sh.get('status', 'unknown'), 'source_ok_at': sh.get('last_ok')}
+    src = {'source_status': sh.get('status', 'unknown'), 'source_ok_at': sh.get('last_ok'),
+           'source_newest_post_at': sh.get('newest_post_at')}
     if not cur or cur.get('state') == 'clear':
         out = {'state': 'clear', **src}
         if cur and cur.get('ended_by'): out.update({'last_ended': cur.get('since'), 'ended_by': cur['ended_by']})
