@@ -579,7 +579,8 @@ NET_NOTE = ('Mobile-internet restrictions as announced by official regional chan
             'in the last 30 min; stale/never = none was, so clear there means unknown, not quiet. ok is collector health, not a '
             'fresh confirmation by the authority. source_newest_post_at = the newest post seen on any of the region\'s sources '
             'in those reads: the age of the data. Quiet channels post rarely, so an old value is normal; it should never be '
-            'older than a post you saw elsewhere.')
+            'older than a post you saw elsewhere. A Telegram channel with no post for 7 days is dormant (dormant_sources counts them): '
+            'its reads no longer make the region ok.')
 
 def load_net():
     try: m = os.path.getmtime(NET_F)
@@ -603,6 +604,7 @@ def net_state(r):
     sh = (j.get('source_health') or {}).get(r) or {}
     src = {'source_status': sh.get('status', 'unknown'), 'source_ok_at': sh.get('last_ok'),
            'source_newest_post_at': sh.get('newest_post_at')}
+    if sh.get('dormant_sources'): src['dormant_sources'] = sh['dormant_sources']
     if not cur or cur.get('state') == 'clear':
         out = {'state': 'clear', **src}
         if cur and cur.get('ended_by'): out.update({'last_ended': cur.get('since'), 'ended_by': cur['ended_by']})
