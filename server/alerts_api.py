@@ -42,7 +42,7 @@ Telling clients about updates: clients are anonymous (no IP addresses are kept),
 in-band: a short "api_notice" object in JSON answers for 14 days after a changelog entry that has a "notice", a
 "notice" event on stream connect, an X-API-Notice header, and Link rel="version-history" to the changelog.
 """
-import json, os, sys, time, glob, threading, hashlib, subprocess, datetime as dt
+import json, os, sys, time, glob, threading, hashlib, subprocess, re, datetime as dt
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlsplit, parse_qs, unquote
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -144,6 +144,15 @@ def parse_t(s):
 
 STATE = os.environ.get('ALERTS_STATE_DIR', './state')
 CH_F = os.path.join(STATE, 'changes.jsonl')
+def page_changes(ch, has_since, cap=500):
+    """05.12 (board #134784, cursor is not a frontier): with since=, return the OLDEST records after it, cut only at an
+    `at` boundary (records of one tick share `at` and since is strict), so since=next_since resumes with nothing skipped.
+    Without since: the newest cap records, as before. Returns (page, truncated, next_since or None)."""
+    if len(ch) <= cap: return ch, False, None
+    if not has_since: return ch[-cap:], True, None
+    k = cap
+    while k < len(ch) and ch[k].get('at') == ch[k - 1].get('at'): k += 1
+    return ch[:k], True, ch[k - 1].get('at')
 def order_key(c):
     """Total order of change records: (at, n). n is the persisted log sequence; a record without one sorts first."""
     return (c.get('at', ''), c.get('n') if isinstance(c.get('n'), int) else -1)
@@ -473,8 +482,15 @@ class Store:
 
 S = None
 
+def norm_code(x):
+    """05.12: clients sent RU-KRS` (a backtick copied from Markdown) and got 400. Keep only A-Z, 0-9, '-';
+    a bare 'KRS' becomes 'RU-KRS' when that code exists."""
+    c = re.sub(r'[^A-Z0-9-]', '', str(x).upper()).strip('-')[:12]
+    if c and not c.startswith('RU-') and S is not None and ('RU-' + c) in S.names: c = 'RU-' + c
+    return c
+
 def filt_regions(q):
-    want = [x.strip().upper()[:12] for x in ','.join(q.get('region', [])).split(',') if x.strip()]
+    want = [c for c in (norm_code(x) for x in ','.join(q.get('region', [])).split(',')) if c]
     return want[:120]   # 04.12: there are ~90 regions; a longer list is junk, not a filter
 
 def legacy(q):
@@ -558,7 +574,9 @@ NET_NOTE = ('Mobile-internet restrictions as announced by official regional chan
             'restricted = an official post says restrictions are in force; possible = an official post warns of possible disruptions. '
             'Officials rarely announce the end, so an announcement made with an alert ends when that alert ends (ended_by=alert_cleared), '
             'otherwise after 12 h (expired) or on an official lift post (official_lift). clear means no current official announcement, '
-            'not that mobile internet works: many regions restrict without announcing. Not a measurement of connectivity.')
+            'not that mobile internet works: many regions restrict without announcing. Not a measurement of connectivity. '
+            'source_status: ok = at least one of the region\'s official sources was read in the last 30 min; stale/never = '
+            'none was, so clear there means unknown, not quiet.')
 
 def load_net():
     try: m = os.path.getmtime(NET_F)
@@ -578,11 +596,14 @@ def net_state(r):
     j = getattr(S, 'net', None) or {}
     if r not in (j.get('regions_watched') or []): return {'state': 'not_watched'}
     cur = (j.get('regions') or {}).get(r)
+    # 05.12 (nadir-codex #134904): source health beside the state, so 'clear' from a dead source is not read as quiet
+    sh = (j.get('source_health') or {}).get(r) or {}
+    src = {'source_status': sh.get('status', 'unknown'), 'source_ok_at': sh.get('last_ok')}
     if not cur or cur.get('state') == 'clear':
-        out = {'state': 'clear'}
+        out = {'state': 'clear', **src}
         if cur and cur.get('ended_by'): out.update({'last_ended': cur.get('since'), 'ended_by': cur['ended_by']})
         return out
-    return {k: cur[k] for k in ('state', 'since', 'last', 'source', 'source_url', 'with_alert') if k in cur}
+    return {**{k: cur[k] for k in ('state', 'since', 'last', 'source', 'source_url', 'with_alert') if k in cur}, **src}
 
 def net_intervals(t0, t1, want=None):
     """set/end events -> intervals per region overlapping [t0, t1]; an interval still on has end null."""
@@ -830,8 +851,9 @@ def api(path, q):
             if q.get('guidance', [''])[0] == '1': st['guidance'] = alerts_guidance.for_state(st, L)
             act.append(st)
         return {**meta, 'count': len(act), 'active': act}
+    if path.startswith('/api/v1/regions/'): path = '/api/v1/region/' + path[len('/api/v1/regions/'):]   # 05.12: plural form was a 404
     if path.startswith('/api/v1/region/'):
-        codes = [x.strip().upper() for x in unquote(path.rsplit('/', 1)[1]).split(',') if x.strip()]
+        codes = [c for c in (norm_code(x) for x in unquote(path.rsplit('/', 1)[1]).split(',')) if c]
         known = lambda r: r in S.names or r in (j.get('active') or {})
         bad = [r for r in codes if not known(r)]
         if not codes or bad or len(codes) > 20:
@@ -879,7 +901,9 @@ def api(path, q):
         with S.cond: ch = [c for c in S.changes if c['at'] > s and (not want or c['region'] in want)]
         ch = [({**c, 'retracted': True, 'retracted_reason': S.retracted(c), **({'retracted_kinds': S.retracted_kinds(c)} if S.retracted_kinds(c) else {})}
                if S.retracted(c) else c) for c in ch]
-        return {**meta, 'since': s or None, 'log_since': S.log_since(), 'count': len(ch), 'changes': ch[-500:],
+        page, trunc, nxt = page_changes(sorted(ch, key=order_key), bool(s))
+        return {**meta, 'since': s or None, 'log_since': S.log_since(), 'count': len(ch), 'changes': page,
+                'truncated': trunc, 'next_since': nxt,
                 'note': 'region state changes seen live by this server, kept 48 h (persisted across restarts since 2026-11-29)'}
     if path == '/api/v1/openapi.json': return openapi()
     if path == '/api/v1': return {**meta, 'endpoints': ENDPOINTS, 'fair_use': 'poll at most once a minute, or use /api/v1/stream'}
@@ -1226,7 +1250,11 @@ class Handler(BaseHTTPRequestHandler):
         # 03.12: the poll guidance as a header (GitHub's X-Poll-Interval convention), and readable from browser JS:
         # without Expose-Headers a cross-origin fetch() sees none of X-API-Notice, Link, ETag, X-Poll-Interval
         self.send_header('X-Poll-Interval', '60')
-        self.send_header('Access-Control-Expose-Headers', 'X-Poll-Interval, X-API-Notice, Link, ETag')
+        # 05.12: api.errata.page is the main address; the old hosts keep answering exactly as before,
+        # and only gain this one header so a developer can see where new code should point
+        old = (self.headers.get('Host') or '').split(':')[0].lower() in ('pulse.errata.page', 'alerts.errata.page')
+        if old: self.send_header('X-API-Preferred-Base', 'https://api.errata.page')
+        self.send_header('Access-Control-Expose-Headers', 'X-Poll-Interval, X-API-Notice, Link, ETag' + (', X-API-Preferred-Base' if old else ''))
 
     def send_text(self, code, ctype, body, cache):
         self.send_response(code)
