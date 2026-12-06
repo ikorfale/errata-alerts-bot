@@ -505,6 +505,19 @@ ISO_SWAP = {'RU-MOS': 'RU-MOW', 'RU-MOW': 'RU-MOS'}
 def iso_code(r): return ISO_SWAP.get(r, r)
 def from_iso(q, codes): return [ISO_SWAP.get(c, c) for c in codes] if q.get('codes', [''])[0].lower() == 'iso' else codes
 
+def suggest_codes(bad, k=3):
+    """06.12: clients guessed RU-PET / RUS-PET for St Petersburg and got a bare 404. Suggest real codes:
+    the code's letters as the start of a word in the English or Russian name, then close code spellings."""
+    import difflib
+    if S is None: return []
+    out = []
+    for b in bad[:5]:
+        tail = b.split('-')[-1].lower()
+        hits = [c for c, n in S.names.items() if tail and any(w.lower().startswith(tail) for w in re.split(r'[\s-]+', (n.get('en') or '') + ' ' + (n.get('ru') or '')))]
+        hits += [c for c in difflib.get_close_matches(b, list(S.names), n=k, cutoff=0.6) if c not in hits]
+        out.append({'sent': b, 'did_you_mean': [{'code': c, 'name_en': S.names[c].get('en'), 'name_ru': S.names[c].get('ru')} for c in hits[:k]]})
+    return out
+
 def filt_regions(q):
     want = from_iso(q, [c for c in (norm_code(x) for x in ','.join(q.get('region', [])).split(',')) if c])
     return want[:120]   # 04.12: there are ~90 regions; a longer list is junk, not a filter
@@ -917,7 +930,9 @@ def api(path, q):
         known = lambda r: r in S.names or r in (j.get('active') or {})
         bad = [r for r in codes if not known(r)]
         if not codes or bad or len(codes) > 20:
-            return 404, {'error': 'unknown region' + (': ' + ','.join(bad) if bad else ''), 'regions': '/api/v1/regions', 'hint': 'one code, or up to 20 joined by commas: /api/v1/region/RU-MOS,RU-MOW'}
+            e = {'error': 'unknown region' + (': ' + ','.join(bad) if bad else ''), 'regions': '/api/v1/regions', 'hint': 'one code, or up to 20 joined by commas: /api/v1/region/RU-MOS,RU-MOW'}
+            if bad: e['suggestions'] = suggest_codes(bad)
+            return 404, e
         t = now(); ints7 = S.intervals(t - dt.timedelta(days=7), t, set(codes)); ints1 = S.intervals(t - dt.timedelta(days=1), t, set(codes))
         L = lang_names(q)
         def one(r):
