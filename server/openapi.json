@@ -142,6 +142,15 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "codes",
+      "in": "query",
+      "required": false,
+      "description": "iso: read the codes as true ISO 3166-2 (RU-MOW = Moscow city); default is this APIs own codes, where RU-MOS is the city",
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "responses": {

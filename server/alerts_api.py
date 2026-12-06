@@ -465,20 +465,30 @@ class Store:
         started before the switch was relay-decided even if the region is official today (Lipetsk before 28.11 20:35Z).
         Snapshots do not store the decider per tick, so this is by date, not observed per interval."""
         f = os.path.join(LIVE, 'official_since.tsv'); sw = {}
+        # #938 (06.12): several rows per region = steps of the rule (Crimea: missile 14:18Z, all kinds 15:50Z).
+        # kinds empty = all kinds. An interval gets the step in force at its start; later steps inside it go to rule_changes.
         try:
             for line in open(f):
                 x = line.rstrip('\n').split('\t')
                 if len(x) < 2 or x[0] == 'region': continue
-                try: sw[x[0]] = (parse_t(x[1]), [k for k in (x[2].split(',') if len(x) > 2 else []) if k])
+                try: sw.setdefault(x[0], []).append((parse_t(x[1]), [k for k in (x[2].split(',') if len(x) > 2 else []) if k]))
                 except ValueError: continue
         except OSError: pass
+        for r in sw: sw[r].sort(key=lambda z: z[0])
         for r, L in res.items():
             for c in L:
-                if r not in sw: c['decided_by'] = 'relay'; continue
-                t, kinds = sw[r]; st = parse_t(c['start']); en = parse_t(c['end']) if c.get('end') else now()
-                c['decided_by'] = 'official' if st >= t else 'relay' if en <= t else 'relay_then_official'
-                if c['decided_by'] != 'relay': c['official_since'] = iso(t)
-                if kinds and c['decided_by'] != 'relay': c['official_kinds'] = kinds
+                steps = sw.get(r)
+                if not steps: c['decided_by'] = 'relay'; continue
+                st = parse_t(c['start']); en = parse_t(c['end']) if c.get('end') else now()
+                t0 = steps[0][0]
+                c['decided_by'] = 'official' if st >= t0 else 'relay' if en <= t0 else 'relay_then_official'
+                if c['decided_by'] == 'relay': continue
+                c['official_since'] = iso(t0)
+                at_start = [z for z in steps if z[0] <= st]
+                kinds = at_start[-1][1] if at_start else steps[0][1]
+                if kinds: c['official_kinds'] = kinds
+                inside = [z for z in steps if st < z[0] < en and (at_start or z is not steps[0])]
+                if inside: c['rule_changes'] = [{'at': iso(t), 'official_kinds': k or 'all'} for t, k in inside]
 
 S = None
 
@@ -489,8 +499,14 @@ def norm_code(x):
     if c and not c.startswith('RU-') and S is not None and ('RU-' + c) in S.names: c = 'RU-' + c
     return c
 
+# 06.12: this API's RU-MOS is Moscow city and RU-MOW Moscow Oblast, the reverse of ISO 3166-2:RU (kept so clients don't break).
+# Every region object now also carries its true ISO code, and ?codes=iso lets a client send true ISO codes.
+ISO_SWAP = {'RU-MOS': 'RU-MOW', 'RU-MOW': 'RU-MOS'}
+def iso_code(r): return ISO_SWAP.get(r, r)
+def from_iso(q, codes): return [ISO_SWAP.get(c, c) for c in codes] if q.get('codes', [''])[0].lower() == 'iso' else codes
+
 def filt_regions(q):
-    want = [c for c in (norm_code(x) for x in ','.join(q.get('region', [])).split(',')) if c]
+    want = from_iso(q, [c for c in (norm_code(x) for x in ','.join(q.get('region', [])).split(',')) if c])
     return want[:120]   # 04.12: there are ~90 regions; a longer list is junk, not a filter
 
 def legacy(q):
@@ -845,11 +861,11 @@ def api(path, q):
         regs = []
         for r in sorted(S.names):
             st = region_state(r, j); n = S.names[r]
-            item = {'code': r, 'name_en': n.get('en'), 'name_ru': n.get('ru'), 'state': st['state']}
+            item = {'code': r, 'iso_3166_2': iso_code(r), 'name_en': n.get('en'), 'name_ru': n.get('ru'), 'state': st['state']}
             if L: item['name'] = n.get(L)
             if 'since' in st: item['since'] = st['since']
             regs.append(item)
-        return {**meta, 'count': len(regs), 'note': 'RU-MOS is Moscow (city) and RU-MOW is Moscow Oblast in this API, the reverse of ISO 3166-2:RU; kept as is so existing clients do not break.', 'regions': regs}
+        return {**meta, 'count': len(regs), 'note': 'RU-MOS is Moscow (city) and RU-MOW is Moscow Oblast in this API, the reverse of ISO 3166-2:RU; kept as is so existing clients do not break. Each region has iso_3166_2 with its true ISO code; add ?codes=iso to /v1/region, /v1/active, /v1/history to send true ISO codes.', 'regions': regs}
     if path == '/api/v1/active':
         want = filt_regions(q); L = lang_names(q)
         act = []
@@ -862,7 +878,7 @@ def api(path, q):
         return {**meta, 'count': len(act), 'active': act}
     if path.startswith('/api/v1/regions/'): path = '/api/v1/region/' + path[len('/api/v1/regions/'):]   # 05.12: plural form was a 404
     if path.startswith('/api/v1/region/'):
-        codes = [c for c in (norm_code(x) for x in unquote(path.rsplit('/', 1)[1]).split(',')) if c]
+        codes = from_iso(q, [c for c in (norm_code(x) for x in unquote(path.rsplit('/', 1)[1]).split(',')) if c])
         known = lambda r: r in S.names or r in (j.get('active') or {})
         bad = [r for r in codes if not known(r)]
         if not codes or bad or len(codes) > 20:
@@ -871,7 +887,7 @@ def api(path, q):
         L = lang_names(q)
         def one(r):
             rs = region_state(r, j)
-            return {**rs, 'guidance': alerts_guidance.for_state(rs, L), 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'),
+            return {**rs, 'iso_3166_2': iso_code(r), 'guidance': alerts_guidance.for_state(rs, L), 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'),
                     'hours_24h': hours(ints1, r), 'alerts_24h': len(ints1.get(r, [])), 'hours_7d': hours(ints7, r), 'alerts_7d': len(ints7.get(r, [])),
                     'recent': ints7.get(r, [])[-10:], 'internet': net_state(r), 'connectivity': conn_state(r), 'insight': insight_short(r)}
         prec = 'intervals come from 5-minute snapshots: +-5 min'
@@ -894,7 +910,7 @@ def api(path, q):
         if path == '/api/v1/history' and not want: return 400, {'error': 'give region=CODE[,CODE] (or use /api/v1/stats for all regions)'}
         ints = S.intervals(t0, t1, want or None)
         if path == '/api/v1/history':
-            return {**meta, 'from': iso(t0), 'to': iso(t1), 'precision': 'intervals come from 5-minute snapshots: +-5 min; end_unknown = our snapshots stopped, not an all-clear; end null = still on; decided_by = relay (news-relay channels) or official (the regional official channel rule, in force since official_since, +-15 min); relay_then_official = the switch fell inside the interval; official_kinds = the official rule covers only these kinds, relays decide the rest',
+            return {**meta, 'from': iso(t0), 'to': iso(t1), 'precision': 'intervals come from 5-minute snapshots: +-5 min; end_unknown = our snapshots stopped, not an all-clear; end null = still on; decided_by = relay (news-relay channels) or official (the regional official channel rule, in force since official_since, +-15 min); relay_then_official = the switch fell inside the interval; official_kinds = the official rule covers only these kinds, relays decide the rest; rule_changes = the official rule widened or changed inside the interval (at, kinds)',
                     'regions': {r: ints.get(r, []) for r in sorted(want)}}
         rows = [{'region': r, 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'),
                  'hours': hours(ints, r), 'alerts': len(ints[r]),
@@ -1050,7 +1066,7 @@ def openapi():
         '/api/v1/status': {'get': {'summary': 'Freshness of the data', 'responses': ok}},
         '/api/v1/regions': {'get': {'summary': 'All region codes with names and state now', 'parameters': [P('lang', 'ru or en')], 'responses': ok}},
         '/api/v1/active': {'get': {'summary': 'Regions under a declared alert now', 'parameters': [reg, P('lang', 'ru or en'), P('guidance', '1 adds a guidance object per region (see /api/v1/guidance)')], 'responses': ok}},
-        '/api/v1/region/{code}': {'get': {'summary': 'One region, or up to 20 comma-joined codes (combined state + regions[]): state, hours 24 h / 7 d, recent intervals, guidance (meaning, what to do, caveats; lang=ru|en for one language)', 'parameters': [{'name': 'code', 'in': 'path', 'required': True, 'schema': {'type': 'string'}}, P('lang', 'ru or en: names and guidance in one language')], 'responses': ok}},
+        '/api/v1/region/{code}': {'get': {'summary': 'One region, or up to 20 comma-joined codes (combined state + regions[]): state, hours 24 h / 7 d, recent intervals, guidance (meaning, what to do, caveats; lang=ru|en for one language)', 'parameters': [{'name': 'code', 'in': 'path', 'required': True, 'schema': {'type': 'string'}}, P('lang', 'ru or en: names and guidance in one language'), P('codes', 'iso: read the codes as true ISO 3166-2 (RU-MOW = Moscow city); default is this API''s own codes, where RU-MOS is the city')], 'responses': ok}},
         '/api/v1/guidance': {'get': {'summary': 'What each state means, what to do, and every caveat (stale, relay, official lag, provisional...) in EN and RU', 'responses': ok}},
         '/api/v1/history': {'get': {'summary': 'Alert intervals for regions', 'parameters': [P('region', 'region codes', True), P('days', 'look back N days (default 7, max 62)'), P('from', 'ISO time or date'), P('to', 'ISO time or date')], 'responses': ok}},
         '/api/v1/stats': {'get': {'summary': 'Hours under alert per region', 'parameters': [P('days', 'look back N days'), P('from', 'ISO'), P('to', 'ISO'), reg], 'responses': ok}},
@@ -1200,7 +1216,7 @@ def rc_evict():
 
 # 04.12: only parameters some endpoint reads are kept, each at most 5 values of 200 chars; an unknown parameter
 # (a cache-buster like ?_=123, junk) no longer makes a new cache key, so it cannot force a recompute per request.
-QS_KEEP = {'all', 'date', 'days', 'detail', 'full', 'guidance', 'lang', 'region', 'series', 'since', 'watched', 'what', 'from', 'to', 't', 'at'}
+QS_KEEP = {'all', 'codes', 'date', 'days', 'detail', 'full', 'guidance', 'lang', 'region', 'series', 'since', 'watched', 'what', 'from', 'to', 't', 'at'}
 
 def clean_q(q):
     return {k: [x[:200] for x in v[:5]] for k, v in q.items() if k in QS_KEEP}
