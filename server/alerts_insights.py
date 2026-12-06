@@ -17,6 +17,7 @@ UTC = dt.timezone.utc
 OUT_DIR = os.environ.get('ALERTS_INSIGHTS_DIR', './state/insights')
 BASE_DAYS = 21
 PROFILE_DAYS = 28
+DARK_UNKNOWN_H = 6   # a day with no alert counts as 'unknown' when the official channel was unreadable this long
 
 def _p(s): return dt.datetime.fromisoformat(s.replace('Z', '+00:00')).astimezone(UTC)
 def _iso(t): return t.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
@@ -73,12 +74,14 @@ def build(store, now_utc=None):
                 if ov > longest.get(r, (0,))[0]: longest[r] = (ov, c['start'], c.get('end'))
     # hatched minutes of the day, step by step from the snapshots (an interval's 'stale' flag only says it was hatched at some point)
     d0, d1 = dt.datetime.combine(day, dt.time(), MSK).astimezone(UTC), dt.datetime.combine(day + dt.timedelta(days=1), dt.time(), MSK).astimezone(UTC)
-    with store.lock: rows = list(store.snaps)
+    with store.lock: rows, dark = list(store.snaps), dict(getattr(store, 'snap_dark', {}))
+    dark_min = {}   # 06.12 (#977): minutes the region's deciding official channel was unparsed/unreachable (snapshot field o)
     for (t, a), (t2, _) in zip(rows, rows[1:]):
         if t2 <= d0 or t >= d1 or (t2 - t).total_seconds() > 15 * 60: continue
         m = (min(t2, d1) - max(t, d0)).total_seconds() / 60
         for r, v in a.items():
             if v.endswith('*'): stale_min[r] = stale_min.get(r, 0) + m
+        for r in dark.get(t, ()): dark_min[r] = dark_min.get(r, 0) + m
     base_days = [day - dt.timedelta(days=i) for i in range(1, BASE_DAYS + 1)]
     have_base = sum(1 for d in base_days if dt.datetime.combine(d, dt.time(), MSK) >= hist0.astimezone(MSK) - dt.timedelta(minutes=10))
     regions, heads = [], []
@@ -91,7 +94,9 @@ def build(store, now_utc=None):
         w1 = sum(dd.get(day - dt.timedelta(days=i), 0) for i in range(7)) / 60
         w0 = sum(dd.get(day - dt.timedelta(days=i), 0) for i in range(7, 14)) / 60
         prev = [dd.get(day - dt.timedelta(days=i), 0) / 60 for i in range(1, PROFILE_DAYS)]
-        if y == 0: label = 'quiet' if on_days else 'none'
+        dk_h = dark_min.get(r, 0) / 60
+        if y == 0 and dk_h >= DARK_UNKNOWN_H: label = 'unknown'   # a silent day we could not read is not a quiet day
+        elif y == 0: label = 'quiet' if on_days else 'none'
         elif prev and y > max(prev) and y >= 1: label = 'highest_28d'
         elif y > p90 and y - med >= 1: label = 'above_normal'
         elif y < med / 2 and med >= 1: label = 'below_normal'
@@ -109,6 +114,7 @@ def build(store, now_utc=None):
         if r in kinds_day: row['day_kinds'] = sorted(kinds_day[r])
         if r in stale_min and y:   # 04.12: Ulyanovsk 03.12 'highest in 28 days' was 15.8 h, 8 of them after the last word, end never announced
             row['day_includes_stale'] = True; row['day_stale_hours'] = round(stale_min[r] / 60, 2)
+        if dk_h >= 5 / 60: row['day_source_dark_hours'] = round(dk_h, 2)
         if r in longest: row['day_longest'] = {'minutes': round(longest[r][0]), 'start': longest[r][1], 'end': longest[r][2]}
         if durs.get(r): row['median_alert_minutes_28d'] = round(statistics.median(durs[r]))
         if tot >= 120:
@@ -125,7 +131,8 @@ def build(store, now_utc=None):
                'baseline_median_region_hours': round(statistics.median(tot_b), 1),
                'baseline_median_regions_with_alert': statistics.median(nreg_b),
                'regions_above_normal': [x['region'] for x in regions if x['label'] in ('above_normal', 'highest_28d')],
-               'regions_highest_28d': [x['region'] for x in regions if x['label'] == 'highest_28d']}
+               'regions_highest_28d': [x['region'] for x in regions if x['label'] == 'highest_28d'],
+               'regions_unknown': [x['region'] for x in regions if x['label'] == 'unknown']}
     nm = lambda r, l: names.get(r, {}).get(l) or r
     # Headlines: short sentences, EN and RU, only from the numbers above.
     ratio = tot_y / summary['baseline_median_region_hours'] if summary['baseline_median_region_hours'] else None
@@ -175,6 +182,7 @@ def build(store, now_utc=None):
                        'labels': {'highest_28d': f'more alert hours than on any of the previous {PROFILE_DAYS - 1} days (and at least 1 h)',
                                   'above_normal': f'above the 90th percentile of the previous {BASE_DAYS} days and at least 1 h over their median',
                                   'below_normal': 'under half the median (median at least 1 h)', 'usual': 'anything else with an alert',
+                                  'unknown': f'no alert recorded, but the region\'s deciding official channel could not be read for at least {DARK_UNKNOWN_H} h of the day (day_source_dark_hours), so relays alone decided and silence is not evidence of calm',
                                   'quiet': f'no alert that day, but some in the previous {BASE_DAYS} days', 'none': f'no alert that day nor in the previous {BASE_DAYS}'},
                        'hour_profile_msk': f'share of alert minutes per Moscow hour over {PROFILE_DAYS} days (only when at least 2 h in total); peak_hours_msk = the 3-hour window with the most; night_share = 00-06',
                        'week_change_pct': 'last 7 complete days vs the 7 before; null when the earlier week had under 1 h',

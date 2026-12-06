@@ -843,7 +843,7 @@
   },
   "/api/v1/insights": {
    "get": {
-    "summary": "Daily analysis by errata: the last complete Moscow day per region against its own 21-day normal (label: highest_28d, above_normal, usual, below_normal, quiet), 7-day trend, usual alert hours (Moscow), median alert length, headlines EN/RU. Rebuilt after Moscow midnight, valid until valid_until",
+    "summary": "Daily analysis by errata: the last complete Moscow day per region against its own 21-day normal (label: highest_28d, above_normal, usual, below_normal, quiet, none, unknown), 7-day trend, usual alert hours (Moscow), median alert length, headlines EN/RU. Rebuilt after Moscow midnight, valid until valid_until",
     "parameters": [
      {
       "name": "region",
