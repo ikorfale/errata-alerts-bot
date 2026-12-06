@@ -747,7 +747,8 @@ CONN_NOTE = ('Measured, not announced: IODA (Georgia Tech) counts per region the
              'mobile-only shutdown can show as normal here (see /api/v1/internet for announced mobile restrictions). Checked 20 Nov-4 Dec 2026: '
              '20 officially announced mobile restrictions or slowdowns (Penza, Sverdlovsk, North Ossetia, Kabardino-Balkaria, Dagestan) '
              'moved active probing by at most 1.3% against the same evening and routing not at all, so normal here does not mean '
-             'mobile internet works. IODA points arrive '
+             'mobile internet works. IODA also publishes its own region alerts; checked 1-6 Dec 2026 they were 6 routing dips of 1-8% '
+             '(its line is 0.99 of normal), none deep enough for degraded here, and no probing alerts, so they are not mirrored. IODA points arrive '
              '10-30 min late. Region level, aggregate counts only. Data: IODA, Georgia Tech Internet Intelligence Lab, https://ioda.inetintel.cc.gatech.edu/')
 
 def load_conn():
