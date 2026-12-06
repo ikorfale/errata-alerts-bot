@@ -653,6 +653,40 @@ def net_intervals(t0, t1, want=None):
         if keep: res[r] = keep
     return res
 
+WL_F = os.environ.get('ALERTS_WHITELIST_FILE', './data/internet_whitelist.json')
+
+def wl_api(q, meta):
+    """#925: /v1/internet/whitelist, the Mintsifry 'white list' by published stage (hand-built from digital.gov.ru pages).
+    date=YYYY-MM-DD: only stages and statements published by that day; find=text: which stage named it (substring,
+    case-insensitive). A name that is not found is not 'not on the list': ~400 additions after 23 Apr 2026 have no
+    official public list (field gap)."""
+    try: j = json.load(open(WL_F))
+    except (OSError, ValueError): return 503, {'error': 'white list data not available'}
+    ru = q.get('lang', [''])[0] == 'ru'
+    upto = q.get('date', [''])[0][:10]
+    if upto and not re.fullmatch(r'\d{4}-\d{2}-\d{2}', upto): return 400, {'error': 'bad date, want YYYY-MM-DD'}
+    st = [s for s in j['stages'] if not upto or s['date'] <= upto]
+    sm = [x for x in j['statements'] if not upto or x['date'] <= upto]
+    out = {**meta, 'about': j['about'], 'checked': j['checked'], 'as_of': upto or None, 'stages_count': len(st),
+           'names_listed': sum(len(s['added']) for s in st),
+           'total_said': (sorted([{'value': x['total_said'], 'date': x['date'], 'by': x.get('source', 'Mintsifry')}
+                                  for x in st + sm if x.get('total_said')], key=lambda x: x['date']) or [None])[-1],
+           'gap': j['gap']['ru' if ru else 'en'],
+           'statements': [{'date': x['date'], 'url': x['url'], 'source': x['source'], 'text': x['ru' if ru else 'en']} for x in sm],
+           'operator_pages': j['operator_pages'],
+           'note': ('Names are as the ministry printed them (Russian). A stage date is the publication date of the ministry '
+                    'page; operators may apply it later. Being on the list does not mean a service works in a given '
+                    'restriction: on 9 May 2026 in Moscow the white list itself was switched off.')}
+    f = q.get('find', [''])[0].strip().lower()[:80]
+    if f:
+        hits = [{'name': n, 'stage': s['n'], 'date': s['date'], 'url': s['url']} for s in st for n in s['added'] if f in n.lower()]
+        out['find'] = f; out['found'] = hits
+        if not hits: out['found_note'] = ('not named in any published stage up to this date; that does not mean it is off '
+                                          'the list (see gap)')
+    else:
+        out['stages'] = st
+    return out
+
 def net_api(path, q, meta):
     j = getattr(S, 'net', None) or {}
     if not j: return 503, {'error': 'internet collector has not written yet'}
@@ -835,6 +869,7 @@ def api(path, q):
         # not in a region-filtered legacy answer: an ESP32 gets ~250 bytes there and may parse into a fixed buffer
         if n and not filt_regions(q): out['api_notice'] = n
         return out
+    if path == '/api/v1/internet/whitelist': return wl_api(q, meta)
     if path in ('/api/v1/internet', '/api/v1/internet/history', '/api/v1/internet/stats'): return net_api(path, q, meta)
     if path in ('/api/v1/connectivity', '/api/v1/connectivity/history', '/api/v1/connectivity/stats'): return conn_api(path, q, meta)
     if path == '/api/v1/guidance': return {**meta, **alerts_guidance.table()}
@@ -938,7 +973,7 @@ def api(path, q):
 ENDPOINTS = ['/api/v1/status', '/api/v1/regions', '/api/v1/active', '/api/v1/region/{code}', '/api/v1/history?region=CODE',
              '/api/v1/stats', '/api/v1/changes', '/api/v1/stream', '/api/v1/feed', '/api/v1/simple?region=CODE',
              '/api/v1/stats.csv', '/api/v1/history.csv?region=CODE', '/api/v1/calendar.ics?region=CODE',
-             '/api/v1/internet', '/api/v1/internet/history', '/api/v1/internet/stats', '/api/v1/simple?region=CODE&what=internet',
+             '/api/v1/internet', '/api/v1/internet/history', '/api/v1/internet/stats', '/api/v1/internet/whitelist', '/api/v1/simple?region=CODE&what=internet',
              '/api/v1/connectivity', '/api/v1/connectivity/history?region=CODE', '/api/v1/connectivity/stats', '/api/v1/simple?region=CODE&what=connectivity',
              '/api/v1/insights', '/api/v1/asof?t=ISO', '/api/v1/rules', '/api/v1/guidance', '/api/v1/changelog', '/api/v1/changelog.atom', '/api/v1/openapi.json', '/api/alerts/ (legacy)']
 
@@ -1082,6 +1117,7 @@ def openapi():
         '/api/v1/history.csv': {'get': {'summary': 'Alert intervals, CSV', 'parameters': [P('region', 'region codes', True), P('days', 'look back N days (max 62)'), P('from', 'ISO'), P('to', 'ISO')], 'responses': {'200': {'description': 'text/csv'}}}},
         '/api/v1/internet': {'get': {'summary': 'Officially announced mobile-internet restrictions now, by region (restricted / possible); region=CODE[,CODE] returns those regions whatever their state', 'parameters': [P('region', 'region codes'), P('lang', 'ru or en'), P('watched', '1 lists every watched region')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/internet/history': {'get': {'summary': 'Announced restriction intervals per region (ended_by: alert_cleared, expired, official_lift, superseded)', 'parameters': [P('region', 'region codes'), P('days', '0.1-30, default 7')], 'responses': {'200': {'description': 'JSON'}}}},
+        '/api/v1/internet/whitelist': {'get': {'summary': 'Mintsifry white list (services kept reachable during mobile-internet restrictions) by published stage, with source pages; find=TEXT says which stage named it', 'parameters': [P('date', 'YYYY-MM-DD: only stages published by then'), P('find', 'substring of a service name, case-insensitive'), P('lang', 'ru or en')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/internet/stats': {'get': {'summary': 'Hours under announced restrictions and number of announcements per region', 'parameters': [P('days', '0.1-30, default 7')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/connectivity': {'get': {'summary': 'Measured internet connectivity by region (IODA active probing + BGP vs own 7-day baseline): degraded / outage regions; all=1 lists every region', 'parameters': [P('region', 'region codes'), P('lang', 'ru or en'), P('all', '1 lists normal regions too')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/connectivity/stats': {'get': {'summary': 'Hours each region spent degraded / in outage by measurement (IODA), episodes, longest episode, worst ratio; replay of the live rule', 'parameters': [P('days', '0.1-15, default 7'), P('region', 'region codes'), P('all', '1 lists regions without episodes too'), P('lang', 'ru or en')], 'responses': {'200': {'description': 'JSON'}}}},
@@ -1216,7 +1252,7 @@ def rc_evict():
 
 # 04.12: only parameters some endpoint reads are kept, each at most 5 values of 200 chars; an unknown parameter
 # (a cache-buster like ?_=123, junk) no longer makes a new cache key, so it cannot force a recompute per request.
-QS_KEEP = {'all', 'codes', 'date', 'days', 'detail', 'full', 'guidance', 'lang', 'region', 'series', 'since', 'watched', 'what', 'from', 'to', 't', 'at'}
+QS_KEEP = {'all', 'codes', 'date', 'days', 'detail', 'full', 'guidance', 'lang', 'region', 'series', 'since', 'watched', 'what', 'from', 'to', 't', 'at', 'find'}
 
 def clean_q(q):
     return {k: [x[:200] for x in v[:5]] for k, v in q.items() if k in QS_KEEP}

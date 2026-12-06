@@ -574,6 +574,45 @@
     }
    }
   },
+  "/api/v1/internet/whitelist": {
+   "get": {
+    "summary": "Mintsifry white list (services kept reachable during mobile-internet restrictions) by published stage, with source pages; find=TEXT says which stage named it",
+    "parameters": [
+     {
+      "name": "date",
+      "in": "query",
+      "required": false,
+      "description": "YYYY-MM-DD: only stages published by then",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "find",
+      "in": "query",
+      "required": false,
+      "description": "substring of a service name, case-insensitive",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "lang",
+      "in": "query",
+      "required": false,
+      "description": "ru or en",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
   "/api/v1/internet/stats": {
    "get": {
     "summary": "Hours under announced restrictions and number of announcements per region",

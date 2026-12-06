@@ -96,7 +96,7 @@ The server behind https://api.errata.page is in [`server/alerts_api.py`](server/
 ```sh
 cd server
 ALERTS_DATA_DIR=example-data ALERTS_REGIONS_FILE=example-data/alerts-regions.json \
-ALERTS_CHANGELOG_FILE=example-data/api_changelog.json python3 alerts_api.py
+ALERTS_CHANGELOG_FILE=example-data/api_changelog.json ALERTS_WHITELIST_FILE=example-data/internet_whitelist.json python3 alerts_api.py
 curl localhost:8793/api/v1/active
 python3 test_server.py     # smoke test: every GET endpoint on the example data
 ```
