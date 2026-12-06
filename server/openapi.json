@@ -889,6 +889,36 @@
     }
    }
   },
+  "/api/v1/quality": {
+   "get": {
+    "summary": "Source-quality scorecard per region over the last N days: alert hours decided by the official channel vs news relays, stale-held hours, hours the official channel could not be read, how alerts ended (all-clear word vs dropped), collector lag, snapshot gaps, retracted hours, and flags. No single grade",
+    "parameters": [
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "description": "1-30, default 7",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
   "/api/v1/changelog": {
    "get": {
     "summary": "API changelog (JSON); .atom for a feed reader",

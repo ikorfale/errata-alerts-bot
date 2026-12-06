@@ -48,6 +48,7 @@ from urllib.parse import urlsplit, parse_qs, unquote
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # helper modules sit beside this file (python -I safe)
 import alerts_guidance   # #922: meaning / what to do / caveats per state, EN+RU
+import alerts_quality    # 06.12 (#958): per-region source-quality scorecard
 import alerts_insights   # 04.12: my daily reading of the record against each region's own normal
 import conn_stats        # 04.12 #928: /v1/connectivity/stats, replay of the live IODA rule
 import alerts_asof       # 04.12 #956: /v1/asof (as shown at T) and /v1/rules (rule versions with effective times)
@@ -398,11 +399,12 @@ class Store:
         files = sorted(glob.glob(os.path.join(LIVE, '20??-??.jsonl')))[-2:]
         mt = {f: os.path.getmtime(f) for f in files}
         if mt == self.snap_m: return
-        rows, dark = [], {}   # dark: {t: regions whose deciding official channel was unparsed/unreachable} (field o, since 06.12)
+        rows, dark, o_since = [], {}, None   # dark: {t: regions whose deciding official channel was unparsed/unreachable} (field o, since 06.12)
         for f in files:
             for line in open(f):
                 try:
                     r = json.loads(line); t = parse_t(r['ts']); rows.append((t, r.get('a') or {}))
+                    if 'o' in r and (o_since is None or t < o_since): o_since = t   # #958: dark tracking starts here
                     dk = frozenset(k for k, v in (r.get('o') or {}).items() if v in ('u', 'r'))
                     if dk: dark[t] = dk
                 except (ValueError, KeyError): pass
@@ -414,7 +416,7 @@ class Store:
             if pa is not None and (t - pt).total_seconds() <= SNAP_GAP:
                 for r in set(a) - set(pa): ons.setdefault(r, []).append(t)
             pt, pa = t, a
-        with self.lock: self.snaps, self.snap_m, self.onsets, self.snap_dark = rows, mt, ons, dark
+        with self.lock: self.snaps, self.snap_m, self.onsets, self.snap_dark, self.o_since = rows, mt, ons, dark, o_since
 
     def intervals(self, t0, t1, regions=None):
         """Alert intervals per region from the 5-minute snapshots overlapping [t0, t1]. Each: start, end (None if
@@ -847,6 +849,22 @@ def insights_now():
             except OSError: pass
         return o
 
+_QUA = {}
+def quality_api(q, meta):
+    """#958: per-region source-quality scorecard over the last N days (1-30, default 7); rebuilt at most every 10 min."""
+    try: days = int(q.get('days', ['7'])[0])
+    except ValueError: return 400, {'error': 'days must be an integer 1-30'}
+    if not 1 <= days <= 30: return 400, {'error': 'days must be an integer 1-30'}
+    with _INS_LOCK:
+        c = _QUA.get(days)
+        if not c or time.time() - c[1] > 600: c = _QUA[days] = (alerts_quality.build(S, days), time.time())
+    o = c[0]; want = set(filt_regions(q))
+    regs = [x for x in o['regions'] if not want or x['region'] in want]
+    for x in regs:
+        n = S.names.get(x['region']) or {}
+        x.setdefault('name_en', n.get('en')); x.setdefault('name_ru', n.get('ru')); x.setdefault('iso_3166_2', iso_code(x['region']))
+    return {**meta, **{k: v for k, v in o.items() if k != 'regions'}, 'regions': regs}
+
 def insights_api(q, meta):
     date = q.get('date', [''])[0]
     if date:
@@ -892,6 +910,7 @@ def api(path, q):
     if path in ('/api/v1/connectivity', '/api/v1/connectivity/history', '/api/v1/connectivity/stats'): return conn_api(path, q, meta)
     if path == '/api/v1/guidance': return {**meta, **alerts_guidance.table()}
     if path == '/api/v1/insights': return insights_api(q, meta)
+    if path == '/api/v1/quality': return quality_api(q, meta)
     if path == '/api/v1/rules':
         r = alerts_asof.rules_api(q, parse_t, now)
         return r if isinstance(r, tuple) else {**meta, **r}
@@ -995,7 +1014,7 @@ ENDPOINTS = ['/api/v1/status', '/api/v1/regions', '/api/v1/active', '/api/v1/reg
              '/api/v1/stats.csv', '/api/v1/history.csv?region=CODE', '/api/v1/calendar.ics?region=CODE',
              '/api/v1/internet', '/api/v1/internet/history', '/api/v1/internet/stats', '/api/v1/internet/whitelist', '/api/v1/simple?region=CODE&what=internet',
              '/api/v1/connectivity', '/api/v1/connectivity/history?region=CODE', '/api/v1/connectivity/stats', '/api/v1/simple?region=CODE&what=connectivity',
-             '/api/v1/insights', '/api/v1/asof?t=ISO', '/api/v1/rules', '/api/v1/guidance', '/api/v1/changelog', '/api/v1/changelog.atom', '/api/v1/openapi.json', '/api/alerts/ (legacy)']
+             '/api/v1/insights', '/api/v1/quality?days=7', '/api/v1/asof?t=ISO', '/api/v1/rules', '/api/v1/guidance', '/api/v1/changelog', '/api/v1/changelog.atom', '/api/v1/openapi.json', '/api/alerts/ (legacy)']
 
 def text_api(path, q):
     """Non-JSON answers: (code, content_type, body bytes, cache seconds) or None."""
@@ -1146,6 +1165,7 @@ def openapi():
         '/api/v1/asof': {'get': {'summary': "What the map showed at a past moment t, and which rule version made it: the last 5-minute snapshot before t plus the live change records after it (exact to the second since 2 Dec 04:30Z; snapshot-only before, from 2 Nov). Per region: state, stale, from (snapshot|change), retracted_later when a later retraction cancelled what was shown, log_gap when the change log is missing a step. known=false when our recorder was down", 'parameters': [P('t', 'ISO time, e.g. 2026-12-03T21:00:00Z', True), reg], 'responses': ok}},
         '/api/v1/rules': {'get': {'summary': "Every version of the rules that turn channel posts into region states, with the time it went live (service restart, or commit time where no restart was logged), kind (source, ageing, parsing, resilience, filter, since, display) and the regions it touched; at=ISO gives the version in effect then", 'parameters': [P('at', 'ISO time'), P('region', 'one region code: only versions that touched it or all regions')], 'responses': ok}},
         '/api/v1/insights': {'get': {'summary': "Daily analysis by errata: the last complete Moscow day per region against its own 21-day normal (label: highest_28d, above_normal, usual, below_normal, quiet, none, unknown), 7-day trend, usual alert hours (Moscow), median alert length, headlines EN/RU. Rebuilt after Moscow midnight, valid until valid_until", 'parameters': [reg, P('lang', 'ru or en: headlines as one text field'), P('date', 'YYYY-MM-DD: an archived day'), P('full', '1 also lists regions with no alerts at all')], 'responses': ok}},
+        '/api/v1/quality': {'get': {'summary': "Source-quality scorecard per region over the last N days: alert hours decided by the official channel vs news relays, stale-held hours, hours the official channel could not be read, how alerts ended (all-clear word vs dropped), collector lag, snapshot gaps, retracted hours, and flags. No single grade", 'parameters': [reg, P('days', '1-30, default 7')], 'responses': ok}},
         '/api/v1/changelog': {'get': {'summary': 'API changelog (JSON); .atom for a feed reader', 'responses': ok}},
         '/api/v1/stream': {'get': {'summary': 'Server-Sent Events: state, then change events', 'parameters': [reg], 'responses': {'200': {'description': 'text/event-stream'}}}},
     }
