@@ -600,6 +600,40 @@ def region_state(r, j):
 def hours(ints, r):
     return round(sum(c['minutes_in_range'] for c in ints.get(r, [])) / 60, 2)
 
+def live_context(iv, rs, t):
+    """#959: how the current alert, or the current quiet, compares with this region's own last 28 days. Descriptive only:
+    intervals closer than 6 min (one snapshot step) are one episode; episodes touching a data gap (end_unknown) are left out;
+    with fewer than 10 comparable episodes or gaps only the count is given."""
+    P = lambda x: dt.datetime.fromisoformat(x.replace('Z', '+00:00'))
+    eps = []
+    for c in iv:
+        a = P(c['start']); b = P(c['end']) if c.get('end') else None; bad = bool(c.get('end_unknown'))
+        if eps and eps[-1][1] is not None and (a - eps[-1][1]).total_seconds() <= 360:
+            eps[-1] = [eps[-1][0], b, eps[-1][2] or bad]
+        else: eps.append([a, b, bad])
+    on = rs.get('state') not in (None, 'clear')
+    if on:
+        if not eps or eps[-1][1] is not None: return None
+        cur = (t - eps[-1][0]).total_seconds() / 60
+        ref = [(b - a).total_seconds() / 60 for a, b, bad in eps[:-1] if b and not bad]
+        what = 'alert_running_minutes'
+    else:
+        if not eps or eps[-1][1] is None or eps[-1][2]: return None
+        cur = (t - eps[-1][1]).total_seconds() / 60
+        ref = [(eps[i + 1][0] - eps[i][1]).total_seconds() / 60 for i in range(len(eps) - 1)
+               if eps[i][1] and not eps[i][2] and not eps[i + 1][2]]
+        what = 'quiet_minutes'
+    out = {'now': 'alert' if on else 'quiet', what: round(cur), 'compared_with': 'alert lengths' if on else 'quiet gaps between alerts',
+           'window_days': 28, 'n': len(ref)}
+    if len(ref) >= 10:
+        ref.sort(); m = len(ref)
+        out.update(median_minutes=round(ref[m // 2] if m % 2 else (ref[m // 2 - 1] + ref[m // 2]) / 2),
+                   p90_minutes=round(ref[min(m - 1, int(0.9 * m))]),
+                   share_longer=round(sum(x > cur for x in ref) / m, 2))
+    else: out['note'] = 'fewer than 10 comparable episodes in 28 days: no percentages'
+    out['precision'] = '+-5 min (snapshot step); descriptive, not a forecast of when it ends'
+    return out
+
 def lang_names(q):
     L = q.get('lang', [''])[0]
     return L if L in ('ru', 'en') else None
@@ -958,12 +992,14 @@ def api(path, q):
             if bad: e['suggestions'] = suggest_codes(bad)
             return 404, e
         t = now(); ints7 = S.intervals(t - dt.timedelta(days=7), t, set(codes)); ints1 = S.intervals(t - dt.timedelta(days=1), t, set(codes))
+        ints28 = S.intervals(t - dt.timedelta(days=28), t, set(codes))
         L = lang_names(q)
         def one(r):
             rs = region_state(r, j)
             return {**rs, 'iso_3166_2': iso_code(r), 'guidance': alerts_guidance.for_state(rs, L), 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'),
                     'hours_24h': hours(ints1, r), 'alerts_24h': len(ints1.get(r, [])), 'hours_7d': hours(ints7, r), 'alerts_7d': len(ints7.get(r, [])),
-                    'recent': ints7.get(r, [])[-10:], 'internet': net_state(r), 'connectivity': conn_state(r), 'insight': insight_short(r)}
+                    'recent': ints7.get(r, [])[-10:], 'internet': net_state(r), 'connectivity': conn_state(r), 'insight': insight_short(r),
+                    'context': live_context(ints28.get(r, []), rs, t)}
         prec = 'intervals come from 5-minute snapshots: +-5 min'
         if len(codes) == 1: return {**meta, **one(codes[0]), 'precision': prec}
         regs = [one(r) for r in codes]; on = [x['region'] for x in regs if x['state'] != 'clear']
