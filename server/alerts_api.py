@@ -978,7 +978,7 @@ def api(path, q):
                 t0 = parse_t(q['from'][0]); t1 = parse_t(q['to'][0]) if 'to' in q else t
             else:
                 d = float(q.get('days', ['7'])[0]); t1 = t; t0 = t - dt.timedelta(days=d)
-        except (ValueError, KeyError): return 400, {'error': 'bad from/to/days'}
+        except (ValueError, KeyError, OverflowError): return 400, {'error': 'bad from/to/days'}
         if t1 <= t0 or (t1 - t0).days > 62: return 400, {'error': 'range must be positive and at most 62 days'}
         want = set(filt_regions(q))
         if path == '/api/v1/history' and not want: return 400, {'error': 'give region=CODE[,CODE] (or use /api/v1/stats for all regions)'}
@@ -995,7 +995,7 @@ def api(path, q):
     if path == '/api/v1/changes':
         since = q.get('since', [''])[0]
         try: s = iso(parse_t(since)) if since else ''
-        except ValueError: return 400, {'error': 'bad since'}
+        except (ValueError, OverflowError): return 400, {'error': 'bad since'}
         want = set(filt_regions(q))
         with S.cond: ch = [c for c in S.changes if c['at'] > s and (not want or c['region'] in want)]
         ch = [({**c, 'retracted': True, 'retracted_reason': S.retracted(c), **({'retracted_kinds': S.retracted_kinds(c)} if S.retracted_kinds(c) else {})}
@@ -1218,10 +1218,11 @@ def report(body, ip, ua):
         if u.scheme != 'https' or not any(host == h or host.endswith('.' + h) for h in REPORT_HOSTS) or len(str(src)) > 300:
             return 400, {'error': 'source_url must be an https link to an official channel (' + ', '.join(REPORT_HOSTS) + ')'}
     day = t.date().isoformat()
-    cid = hashlib.sha256(f'{day}|{REPORT_SALT}|{ip}|{ua}'.encode()).hexdigest()[:12]
+    cid = hashlib.sha256(f'{day}|{REPORT_SALT}|{ip}'.encode()).hexdigest()[:12]   # IP only (#947): a new UA must not be a new client
     with _rep_lock:
         if _rep['day'] != day: _rep.update(day=day, per_client={}, last={})
         if _rep['per_client'].get(cid, 0) >= 30: return 429, {'error': 'limit: 30 reports per client per UTC day'}
+        if sum(_rep['per_client'].values()) >= 5000: return 429, {'error': 'limit: daily report capacity reached, try tomorrow'}
         lt = _rep['last'].get((cid, r))
         if lt and (t - lt).total_seconds() < 600: return 429, {'error': 'limit: one report per region per 10 minutes'}
         _rep['per_client'][cid] = _rep['per_client'].get(cid, 0) + 1; _rep['last'][(cid, r)] = t
@@ -1334,7 +1335,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def count(self):
         try:
-            if U: U.hit(self.headers.get('CF-Connecting-IP') or '', self.headers.get('User-Agent') or '')
+            if U: U.hit(self.headers.get('CF-Connecting-IP') or '', self.headers.get('User-Agent') or '', self.headers.get('Referer') or '')
         except Exception as e: print(iso(now()), 'uniq error', type(e).__name__, str(e)[:120], flush=True)
 
     def send(self, code, obj, cache=30, pre=None):
@@ -1396,7 +1397,8 @@ class Handler(BaseHTTPRequestHandler):
         self.count()
         try:
             if path != '/api/v1/report': return self.send(405, {'error': 'POST is accepted only on /api/v1/report'})
-            n = int(self.headers.get('Content-Length') or 0)
+            try: n = int(self.headers.get('Content-Length') or 0)
+            except ValueError: return self.send(400, {'error': 'bad Content-Length'})
             if n <= 0 or n > 2048: return self.send(413 if n > 2048 else 400, {'error': 'JSON body of at most 2 KB required'})
             ip = self.headers.get('CF-Connecting-IP') or self.client_address[0]
             code, obj = report(self.rfile.read(n), ip, self.headers.get('User-Agent') or '')
@@ -1483,6 +1485,18 @@ def poller():
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True; request_queue_size = 128
+    def __init__(self, addr, handler):
+        # systemd socket activation (errata-alerts-api.socket, 07.12): systemd keeps the listening socket open across
+        # restarts, so requests queue during a restart instead of the reverse proxy answering 502 (4 user-visible 502s on 06.12).
+        if os.environ.get('LISTEN_FDS') == '1' and os.environ.get('LISTEN_PID') == str(os.getpid()):
+            import socket as _socket
+            super().__init__(addr, handler, bind_and_activate=False)
+            self.socket.close()
+            self.socket = _socket.socket(fileno=3)
+            self.server_address = self.socket.getsockname()
+            print(iso(now()), 'socket from systemd', self.server_address, flush=True)
+        else:
+            super().__init__(addr, handler)
 
 if __name__ == '__main__':
     S = Store(); load_net(); load_conn()
