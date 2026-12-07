@@ -1014,7 +1014,7 @@ ENDPOINTS = ['/api/v1/status', '/api/v1/regions', '/api/v1/active', '/api/v1/reg
              '/api/v1/stats.csv', '/api/v1/history.csv?region=CODE', '/api/v1/calendar.ics?region=CODE',
              '/api/v1/internet', '/api/v1/internet/history', '/api/v1/internet/stats', '/api/v1/internet/whitelist', '/api/v1/simple?region=CODE&what=internet',
              '/api/v1/connectivity', '/api/v1/connectivity/history?region=CODE', '/api/v1/connectivity/stats', '/api/v1/simple?region=CODE&what=connectivity',
-             '/api/v1/insights', '/api/v1/quality?days=7', '/api/v1/asof?t=ISO', '/api/v1/rules', '/api/v1/guidance', '/api/v1/changelog', '/api/v1/changelog.atom', '/api/v1/openapi.json', '/api/alerts/ (legacy)']
+             '/api/v1/insights', '/api/v1/quality?days=7', '/api/v1/asof?t=ISO', '/api/v1/rules', '/api/v1/guidance', '/api/v1/changelog', '/api/v1/changelog.atom', '/api/v1/openapi.json', '/api/v1/openapi.yaml', '/.well-known/api-catalog', '/api/alerts/ (legacy)']
 
 def text_api(path, q):
     """Non-JSON answers: (code, content_type, body bytes, cache seconds) or None."""
@@ -1082,6 +1082,18 @@ def text_api(path, q):
                         'URL:https://alerts.errata.page/', 'END:VEVENT']
         out.append('END:VCALENDAR')
         return 200, 'text/calendar', ('\r\n'.join(out) + '\r\n').encode(), 300
+    # 07.12: API discovery. Tools probing /openapi.yaml, /swagger.json, /.well-known/api-catalog got 404 (the front proxy maps them to these paths)
+    if path == '/api/v1/openapi.yaml':
+        import yaml
+        return 200, 'application/yaml', yaml.safe_dump(openapi(), allow_unicode=True, sort_keys=False).encode(), 300
+    if path == '/api/v1/api-catalog':   # RFC 9727 linkset (served at /.well-known/api-catalog)
+        cat = {'linkset': [{'anchor': 'https://api.errata.page/v1',
+                            'service-desc': [{'href': 'https://api.errata.page/v1/openapi.json', 'type': 'application/vnd.oai.openapi+json;version=3.1'},
+                                             {'href': 'https://api.errata.page/v1/openapi.yaml', 'type': 'application/yaml'}],
+                            'service-doc': [{'href': DOCS, 'type': 'text/html'}],
+                            'status': [{'href': 'https://api.errata.page/v1/status', 'type': 'application/json'}],
+                            'version-history': [{'href': 'https://api.errata.page/v1/changelog.atom', 'type': 'application/atom+xml'}]}]}
+        return 200, 'application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"', json.dumps(cat, indent=1).encode(), 300
     if path == '/api/v1/changelog.atom':
         cl = changelog()[:50]; L = lang_names(q) or 'en'
         out = ['<?xml version="1.0" encoding="utf-8"?>', '<feed xmlns="http://www.w3.org/2005/Atom">',
