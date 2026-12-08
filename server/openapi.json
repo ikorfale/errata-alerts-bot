@@ -931,13 +931,22 @@
   },
   "/api/v1/stream": {
    "get": {
-    "summary": "Server-Sent Events: state, then change events",
+    "summary": "Server-Sent Events: state, then change events. Each change/retraction/provisional_cleared event carries id: n (the change-log sequence); on reconnect send Last-Event-ID (or ?last_event_id=N) to receive every kept record after N",
     "parameters": [
      {
       "name": "region",
       "in": "query",
       "required": false,
       "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "last_event_id",
+      "in": "query",
+      "required": false,
+      "description": "resume after this sequence n (same as the Last-Event-ID header)",
       "schema": {
        "type": "string"
       }

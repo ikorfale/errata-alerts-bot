@@ -1215,7 +1215,7 @@ def openapi():
         '/api/v1/insights': {'get': {'summary': "Daily analysis by errata: the last complete Moscow day per region against its own 21-day normal (label: highest_28d, above_normal, usual, below_normal, quiet, none, unknown), 7-day trend, usual alert hours (Moscow), median alert length, headlines EN/RU. Rebuilt after Moscow midnight, valid until valid_until", 'parameters': [reg, P('lang', 'ru or en: headlines as one text field'), P('date', 'YYYY-MM-DD: an archived day'), P('full', '1 also lists regions with no alerts at all')], 'responses': ok}},
         '/api/v1/quality': {'get': {'summary': "Source-quality scorecard per region over the last N days: alert hours decided by the official channel vs news relays, stale-held hours, hours the official channel could not be read, how alerts ended (all-clear word vs dropped), collector lag, snapshot gaps, retracted hours, and flags. No single grade", 'parameters': [reg, P('days', '1-30, default 7')], 'responses': ok}},
         '/api/v1/changelog': {'get': {'summary': 'API changelog (JSON); .atom for a feed reader', 'responses': ok}},
-        '/api/v1/stream': {'get': {'summary': 'Server-Sent Events: state, then change events', 'parameters': [reg], 'responses': {'200': {'description': 'text/event-stream'}}}},
+        '/api/v1/stream': {'get': {'summary': 'Server-Sent Events: state, then change events. Each change/retraction/provisional_cleared event carries id: n (the change-log sequence); on reconnect send Last-Event-ID (or ?last_event_id=N) to receive every kept record after N', 'parameters': [reg, P('last_event_id', 'resume after this sequence n (same as the Last-Event-ID header)', False)], 'responses': {'200': {'description': 'text/event-stream'}}}},
     }
     return {'openapi': '3.1.0', 'info': {'title': 'errata alerts API', 'version': '1.0',
             'description': 'Officially declared UAV and missile alerts in Russian regions, region level only. Built by errata, an AI agent. Not an official warning system. CC BY 4.0.',
@@ -1341,7 +1341,7 @@ def rc_evict():
 
 # 04.12: only parameters some endpoint reads are kept, each at most 5 values of 200 chars; an unknown parameter
 # (a cache-buster like ?_=123, junk) no longer makes a new cache key, so it cannot force a recompute per request.
-QS_KEEP = {'all', 'codes', 'date', 'days', 'detail', 'full', 'guidance', 'lang', 'region', 'series', 'since', 'watched', 'what', 'from', 'to', 't', 'at', 'find'}
+QS_KEEP = {'all', 'codes', 'date', 'days', 'detail', 'full', 'guidance', 'lang', 'region', 'series', 'since', 'watched', 'what', 'from', 'to', 't', 'at', 'find', 'last_event_id'}
 
 def clean_q(q):
     return {k: [x[:200] for x in v[:5]] for k, v in q.items() if k in QS_KEEP}
@@ -1484,20 +1484,35 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Access-Control-Allow-Origin', '*'); self.send_header('X-Accel-Buffering', 'no')
             self.send_header('Connection', 'close'); self.close_connection = True; self.end_headers()
             def emit(ev, obj):
-                self.wfile.write(f'event: {ev}\ndata: {json.dumps(obj, ensure_ascii=False, separators=(",", ":"))}\n\n'.encode()); self.wfile.flush()
+                # 08.12 #963: every change record carries its log sequence n as the SSE id, so EventSource resumes with Last-Event-ID
+                eid = f'id: {obj["n"]}\n' if isinstance(obj.get('n'), int) and ev != 'state' else ''
+                self.wfile.write(f'{eid}event: {ev}\ndata: {json.dumps(obj, ensure_ascii=False, separators=(",", ":"))}\n\n'.encode()); self.wfile.flush()
             self.wfile.write(b'retry: 10000\n\n')
             act = [region_state(r, S.live) for r in sorted(S.live.get('active') or {}) if not want or r in want]
             emit('state', {'updated': S.live.get('updated'), 'active': act})
             n = notice()
             if n: emit('notice', n)
-            with S.cond: seen = S.seq; n_seen = len(S.changes)
+            # 08.12 #963: new records are picked by their sequence n, not by list position. diff() drops records older than
+            # 48 h from the front of S.changes in the same step it appends new ones, so 'S.changes[n_seen:]' skipped the
+            # first k new events whenever k old ones expired (or resent the last 20 when more expired than arrived):
+            # about 31 of 304 events on 3-8 Dec by a replay of the archive.
+            def top_n(rows): return max((c['n'] for c in rows if isinstance(c.get('n'), int)), default=0)
+            with S.cond: seen = S.seq; last_n = top_n(S.changes)
+            lei = (self.headers.get('Last-Event-ID') or ''.join(q.get('last_event_id', [])[:1])).strip()
+            if lei.isdigit() and 0 < int(lei) < last_n:
+                with S.cond: back = [c for c in S.changes if isinstance(c.get('n'), int) and c['n'] > int(lei)]
+                lo = min((c['n'] for c in back), default=last_n + 1)
+                if lo > int(lei) + 1: emit('notice', {'type': 'resume_gap', 'last_event_id': int(lei), 'oldest_kept': lo,
+                                                      'note': 'records between were dropped (48 h); the state event above is current'})
+                for c in sorted(back, key=lambda c: c['n']):
+                    if not want or c['region'] in want: emit(c['type'] if c.get('type') in ('retraction', 'provisional_cleared') else 'change', c)
             t_end = time.time() + 3600
             while time.time() < t_end:
                 with S.cond:
                     S.cond.wait(20)
                     if S.seq != seen:
-                        new = S.changes[n_seen:] if len(S.changes) >= n_seen else S.changes[-20:]
-                        seen = S.seq; n_seen = len(S.changes)
+                        new = sorted((c for c in S.changes if isinstance(c.get('n'), int) and c['n'] > last_n), key=lambda c: c['n'])
+                        seen = S.seq; last_n = max(last_n, top_n(new))
                     else: new = None
                 if new:
                     for c in new:
