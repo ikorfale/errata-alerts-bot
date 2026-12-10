@@ -44,7 +44,7 @@ in-band: a short "api_notice" object in JSON answers for 14 days after a changel
 """
 import json, os, sys, time, glob, threading, hashlib, subprocess, re, datetime as dt
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from urllib.parse import urlsplit, parse_qs, unquote
+from urllib.parse import urlsplit, parse_qs, unquote, quote
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # helper modules sit beside this file (python -I safe)
 import alerts_guidance   # #922: meaning / what to do / caveats per state, EN+RU
@@ -396,7 +396,9 @@ class Store:
             self.seq += 1; self.cond.notify_all()
 
     def load_snaps(self):
-        files = sorted(glob.glob(os.path.join(LIVE, '20??-??.jsonl')))[-2:]
+        # 09.12: three monthly files, not two. With two, on 5 Jan a days=62 query would start 4 Nov while only Dec+Jan were
+        # loaded, and November would come back silently empty. Three months always cover the 62-day window.
+        files = sorted(glob.glob(os.path.join(LIVE, '20??-??.jsonl')))[-3:]
         mt = {f: os.path.getmtime(f) for f in files}
         if mt == self.snap_m: return
         rows, dark, o_since = [], {}, None   # dark: {t: regions whose deciding official channel was unparsed/unreachable} (field o, since 06.12)
@@ -463,7 +465,35 @@ class Store:
                 keep.append(c)
             if keep: res[r] = keep
         self.label_source(res)
+        self.label_ended(res)
         return res
+
+    def label_ended(self, res):
+        """09.12 (mail from another agent about silent sources): an interval that closed because the region left the map
+        is not the same as an all-clear. The 5-minute snapshots do not say which; the change archive does (since
+        2026-12-01). ended = all_clear | dropped (left the map with no all-clear: stale, expired, out of the reading
+        window) | null (before the archive, gap, or no matching record within one snapshot step)."""
+        try: m = os.path.getmtime(CH_ARCH)
+        except OSError: m = None
+        if getattr(self, '_arch_m', None) != m:
+            ends = {}
+            try:
+                for line in open(CH_ARCH):
+                    try:
+                        c = json.loads(line)
+                        if c.get('to') == 'clear' and c.get('ended'): ends.setdefault(c['region'], []).append((parse_t(c['at']), c['ended']))
+                    except (ValueError, KeyError, TypeError): pass
+            except OSError: pass
+            self._arch_ends, self._arch_m = ends, m
+        ends = self._arch_ends
+        for r, L in res.items():
+            for c in L:
+                if not c.get('end') or c.get('end_unknown'): c['ended'] = None; continue
+                e = parse_t(c['end']); best = None
+                for t, how in ends.get(r, ()):
+                    d = abs((t - e).total_seconds())
+                    if d <= SNAP_GAP and (best is None or d < best[0]): best = (d, how)
+                c['ended'] = best[1] if best else None
 
     def label_source(self, res):
         """#900 (03.12): which rule decided each interval. Regions move from news-relay channels to their official
@@ -503,7 +533,12 @@ def norm_code(x):
     a bare 'KRS' becomes 'RU-KRS' when that code exists."""
     c = re.sub(r'[^A-Z0-9-]', '', str(x).upper()).strip('-')[:12]
     if c and not c.startswith('RU-') and S is not None and ('RU-' + c) in S.names: c = 'RU-' + c
-    return c
+    return CODE_ALIAS.get(c, c)
+
+# 10.12: Omalauncher widgets asked /v1/region/RU-CR and RU-SEV (96 404s on 09.12): codes some Russian systems use for
+# Crimea and Sevastopol. Accepted as input only; answers carry this API's ISO 3166-2 codes UA-43 and UA-40. Neither alias
+# is an ISO code of another region (RU-CE Chechnya, RU-SE North Ossetia are different strings).
+CODE_ALIAS = {'RU-CR': 'UA-43', 'RU-SEV': 'UA-40', 'CR': 'UA-43', 'SEV': 'UA-40'}
 
 # 06.12: this API's RU-MOS is Moscow city and RU-MOW Moscow Oblast, the reverse of ISO 3166-2:RU (kept so clients don't break).
 # Every region object now also carries its true ISO code, and ?codes=iso lets a client send true ISO codes.
@@ -971,7 +1006,7 @@ def api(path, q):
             if L: item['name'] = n.get(L)
             if 'since' in st: item['since'] = st['since']
             regs.append(item)
-        return {**meta, 'count': len(regs), 'note': 'RU-MOS is Moscow (city) and RU-MOW is Moscow Oblast in this API, the reverse of ISO 3166-2:RU; kept as is so existing clients do not break. Each region has iso_3166_2 with its true ISO code; add ?codes=iso to /v1/region, /v1/active, /v1/history to send true ISO codes.', 'regions': regs}
+        return {**meta, 'count': len(regs), 'note': 'RU-MOS is Moscow (city) and RU-MOW is Moscow Oblast in this API, the reverse of ISO 3166-2:RU; kept as is so existing clients do not break. Each region has iso_3166_2 with its true ISO code; add ?codes=iso to /v1/region, /v1/active, /v1/history to send true ISO codes. Crimea and Sevastopol are UA-43 and UA-40 (ISO 3166-2); RU-CR and RU-SEV are accepted as input aliases.', 'regions': regs}
     if path == '/api/v1/active':
         want = filt_regions(q); L = lang_names(q)
         act = []
@@ -1015,18 +1050,32 @@ def api(path, q):
             else:
                 d = float(q.get('days', ['7'])[0]); t1 = t; t0 = t - dt.timedelta(days=d)
         except (ValueError, KeyError, OverflowError): return 400, {'error': 'bad from/to/days'}
-        if t1 <= t0 or (t1 - t0).days > 62: return 400, {'error': 'range must be positive and at most 62 days'}
+        if t1 <= t0: return 400, {'error': 'range must be positive (from before to)'}
+        # 09.12 (log: 7 requests days=120 got a 400 and nothing): clamp an over-long range to the newest 62 days and say so,
+        # and say where the archive starts, so a range reaching before it is not mistaken for "no alerts back then".
+        rng = {}
+        if (t1 - t0).total_seconds() > 62 * 86400:
+            rng = {'requested_from': iso(t0), 'clamped': True, 'clamp_reason': 'at most 62 days per request; page back with from=&to='}
+            t0 = t1 - dt.timedelta(days=62)
+        with S.lock: first = S.snaps[0][0] if S.snaps else None
+        if first is not None:
+            rng['data_since'] = iso(first)
+            if t0 < first: rng['partial_range'] = True; rng['partial_note'] = 'the range starts before data_since: no data, not "no alerts", before it'
         want = set(filt_regions(q))
         if path == '/api/v1/history' and not want: return 400, {'error': 'give region=CODE[,CODE] (or use /api/v1/stats for all regions)'}
         ints = S.intervals(t0, t1, want or None)
         if path == '/api/v1/history':
-            return {**meta, 'from': iso(t0), 'to': iso(t1), 'precision': 'intervals come from 5-minute snapshots: +-5 min; end_unknown = our snapshots stopped, not an all-clear; end null = still on; decided_by = relay (news-relay channels) or official (the regional official channel rule, in force since official_since, +-15 min); relay_then_official = the switch fell inside the interval; official_kinds = the official rule covers only these kinds, relays decide the rest; rule_changes = the official rule widened or changed inside the interval (at, kinds)',
+            return {**meta, 'from': iso(t0), 'to': iso(t1), **rng, 'precision': 'intervals come from 5-minute snapshots: +-5 min; end_unknown = our snapshots stopped, not an all-clear; end null = still on; ended = all_clear (an all-clear was published) or dropped (left the map with no all-clear: stale or expired, so the true end is unknown), null before 2026-12-01 or when unmatched; decided_by = relay (news-relay channels) or official (the regional official channel rule, in force since official_since, +-15 min); relay_then_official = the switch fell inside the interval; official_kinds = the official rule covers only these kinds, relays decide the rest; rule_changes = the official rule widened or changed inside the interval (at, kinds)',
                     'regions': {r: ints.get(r, []) for r in sorted(want)}}
         rows = [{'region': r, 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'),
                  'hours': hours(ints, r), 'alerts': len(ints[r]),
-                 'hours_missile': round(sum(c['missile_minutes_in_range'] for c in ints[r]) / 60, 2)} for r in ints]
+                 'hours_missile': round(sum(c['missile_minutes_in_range'] for c in ints[r]) / 60, 2),
+                 # #1011 (09.12): how much of `hours` has no published end: dropped = left the map with no all-clear,
+                 # end_unknown = our snapshots stopped. Both are upper-bound hours; ended is null before 2026-12-01.
+                 'hours_dropped': round(sum(c['minutes_in_range'] for c in ints[r] if c.get('ended') == 'dropped') / 60, 2),
+                 'hours_end_unknown': round(sum(c['minutes_in_range'] for c in ints[r] if c.get('end_unknown')) / 60, 2)} for r in ints]
         rows.sort(key=lambda x: -x['hours'])
-        return {**meta, 'from': iso(t0), 'to': iso(t1), 'note': 'hours include alerts held as stale (no update for 4 h), so read them as an upper bound',
+        return {**meta, 'from': iso(t0), 'to': iso(t1), **rng, 'note': 'hours include alerts held as stale (no update for 4 h), so read them as an upper bound; hours_dropped = part of hours from alerts that left the map with no all-clear (true end unknown; counted only since 2026-12-01), hours_end_unknown = part where our snapshots stopped',
                 'regions': rows}
     if path == '/api/v1/changes':
         since = q.get('since', [''])[0]
@@ -1043,6 +1092,10 @@ def api(path, q):
     if path == '/api/v1/openapi.json': return openapi()
     if path == '/api/v1': return {**meta, 'endpoints': ENDPOINTS, 'fair_use': 'poll at most once a minute, or use /api/v1/stream'}
     hint = {'/api/v1/alerts': '/api/v1/active', '/api/v1/region': '/api/v1/region/{code}', '/api/v1/openapi.json.': '/api/v1/openapi.json'}.get(path)
+    if path in ('/api/v1/alerts', '/api/v1/region') and q.get('region'):   # 404 sweep 08.12: clients guess /v1/alerts?region=RU-MOS
+        hint = '/api/v1/region/' + quote(','.join(q['region']), safe=',')
+    if path == '/api/v1/report':   # GET from browsers following the docs link (404 sweep 08.12)
+        return 405, {'error': 'POST only: send a JSON report of what the official channel shows', 'docs': DOCS + '#report'}
     return 404, {'error': 'not found', 'docs': DOCS, **({'did_you_mean': hint} if hint else {}), 'endpoints': ENDPOINTS}
 
 ENDPOINTS = ['/api/v1/status', '/api/v1/regions', '/api/v1/active', '/api/v1/region/{code}', '/api/v1/history?region=CODE',
@@ -1091,12 +1144,12 @@ def text_api(path, q):
         import csv, io
         b = io.StringIO(); w = csv.writer(b)
         if path == '/api/v1/stats.csv':
-            w.writerow(['region', 'name_en', 'name_ru', 'hours', 'hours_missile', 'alerts', 'from', 'to'])
-            for x in r['regions']: w.writerow([x['region'], x['name_en'], x['name_ru'], x['hours'], x['hours_missile'], x['alerts'], r['from'], r['to']])
+            w.writerow(['region', 'name_en', 'name_ru', 'hours', 'hours_missile', 'alerts', 'from', 'to', 'hours_dropped', 'hours_end_unknown'])
+            for x in r['regions']: w.writerow([x['region'], x['name_en'], x['name_ru'], x['hours'], x['hours_missile'], x['alerts'], r['from'], r['to'], x['hours_dropped'], x['hours_end_unknown']])
         else:
-            w.writerow(['region', 'start', 'end', 'end_unknown', 'kind', 'minutes_in_range', 'missile_minutes_in_range', 'decided_by'])
+            w.writerow(['region', 'start', 'end', 'end_unknown', 'kind', 'minutes_in_range', 'missile_minutes_in_range', 'decided_by', 'ended'])
             for reg, xs in r['regions'].items():
-                for c in xs: w.writerow([reg, c.get('start'), c.get('end') or '', 1 if c.get('end_unknown') else 0, c.get('kind'), c.get('minutes_in_range'), c.get('missile_minutes_in_range'), c.get('decided_by', '')])
+                for c in xs: w.writerow([reg, c.get('start'), c.get('end') or '', 1 if c.get('end_unknown') else 0, c.get('kind'), c.get('minutes_in_range'), c.get('missile_minutes_in_range'), c.get('decided_by', ''), c.get('ended') or ''])
         return 200, 'text/csv', b.getvalue().encode('utf-8'), 120
     if path == '/api/v1/calendar.ics':
         want = set(filt_regions(q))
@@ -1190,7 +1243,7 @@ def openapi():
         '/api/v1/active': {'get': {'summary': 'Regions under a declared alert now', 'parameters': [reg, P('lang', 'ru or en'), P('guidance', '1 adds a guidance object per region (see /api/v1/guidance)')], 'responses': ok}},
         '/api/v1/region/{code}': {'get': {'summary': 'One region, or up to 20 comma-joined codes (combined state + regions[]): state, hours 24 h / 7 d, recent intervals, guidance (meaning, what to do, caveats; lang=ru|en for one language)', 'parameters': [{'name': 'code', 'in': 'path', 'required': True, 'schema': {'type': 'string'}}, P('lang', 'ru or en: names and guidance in one language'), P('codes', 'iso: read the codes as true ISO 3166-2 (RU-MOW = Moscow city); default is this API''s own codes, where RU-MOS is the city')], 'responses': ok}},
         '/api/v1/guidance': {'get': {'summary': 'What each state means, what to do, and every caveat (stale, relay, official lag, provisional...) in EN and RU', 'responses': ok}},
-        '/api/v1/history': {'get': {'summary': 'Alert intervals for regions', 'parameters': [P('region', 'region codes', True), P('days', 'look back N days (default 7, max 62)'), P('from', 'ISO time or date'), P('to', 'ISO time or date')], 'responses': ok}},
+        '/api/v1/history': {'get': {'summary': 'Alert intervals for regions', 'parameters': [P('region', 'region codes', True), P('days', 'look back N days (default 7, max 62; longer ranges are clamped to the newest 62 days with clamped=true)'), P('from', 'ISO time or date'), P('to', 'ISO time or date')], 'responses': ok}},
         '/api/v1/stats': {'get': {'summary': 'Hours under alert per region', 'parameters': [P('days', 'look back N days'), P('from', 'ISO'), P('to', 'ISO'), reg], 'responses': ok}},
         '/api/v1/report': {'post': {'summary': 'Report what the official regional channel shows (data-quality signal; never changes the map)',
             'requestBody': {'required': True, 'content': {'application/json': {'schema': {'type': 'object', 'additionalProperties': False,
