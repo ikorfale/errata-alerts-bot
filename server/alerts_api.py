@@ -1397,7 +1397,9 @@ def rc_evict():
 QS_KEEP = {'all', 'codes', 'date', 'days', 'detail', 'full', 'guidance', 'lang', 'region', 'series', 'since', 'watched', 'what', 'from', 'to', 't', 'at', 'find', 'last_event_id'}
 
 def clean_q(q):
-    return {k: [x[:200] for x in v[:5]] for k, v in q.items() if k in QS_KEEP}
+    # 10.12: days=30` (a backtick copied from Markdown, via a Bing chat answer) gave 400 on /v1/history.csv 17 times on 09.12;
+    # region codes were already cleaned (norm_code, 05.12), numbers were not. Strip quote/backtick/space junk from every value.
+    return {k: [x[:200].strip(' \t`\'"<>') for x in v[:5]] for k, v in q.items() if k in QS_KEEP}
 
 def memo(kind, path, q, fn, ttl=30):
     """Same version-keyed cache for non-JSON answers (feed, CSV, calendar): fn() result kept up to ttl seconds."""
