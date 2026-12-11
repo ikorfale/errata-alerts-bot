@@ -889,6 +889,54 @@
     }
    }
   },
+  "/api/v1/anomalies": {
+   "get": {
+    "summary": "Live anomalies, rebuilt every 60 s by deterministic detectors (no AI): national_load (regions under alert now vs every snapshot of 28 days, with percentile and level usual/high/very_high/highest_28d; always in national{}), onset_wave (alerts started in the last hour vs rolling hours of 28 days), long_alert (current alert longer than 90% of the region's own 28-day episodes), odd_hour (started in a Moscow hour that held <5% of its onsets), flicker (>=4 on/off switches in an hour), stale_alert and source_dark (unknown, not all-clear). Each flag: value, norm, severity, EN/RU text",
+    "parameters": [
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "lang",
+      "in": "query",
+      "required": false,
+      "description": "ru or en: one text field",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "min",
+      "in": "query",
+      "required": false,
+      "description": "medium or high: drop lower severities",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "recent",
+      "in": "query",
+      "required": false,
+      "description": "hours 1-72: also the start/end log of flags",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
   "/api/v1/latency": {
    "get": {
     "summary": "Per-region delay of each step for official alerts: when the authority says the regime began (declared, if the post states it), when it posted, when our collector showed it; medians, 90th percentile and max in minutes, for onsets and all-clears",

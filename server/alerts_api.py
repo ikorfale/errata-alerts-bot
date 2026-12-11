@@ -52,6 +52,7 @@ import alerts_quality    # 06.12 (#958): per-region source-quality scorecard
 import alerts_insights   # 04.12: my daily reading of the record against each region's own normal
 import conn_stats        # 04.12 #928: /v1/connectivity/stats, replay of the live IODA rule
 import alerts_asof       # 04.12 #956: /v1/asof (as shown at T) and /v1/rules (rule versions with effective times)
+import alerts_anomalies  # 11.12: live anomaly detectors, /v1/anomalies
 import alerts_mcp        # 11.12: MCP server at /mcp (Streamable HTTP, stateless)
 import api_uniq          # 06.12: distinct anonymous clients per day (keyed hash of CF-Connecting-IP, never the address)
 
@@ -1052,6 +1053,34 @@ def latency_api(q, meta):
                     'alert that dropped off the map came back on the same old post); they are not delays and are left out of the stats. '
                     'Small n: read medians as indications.', 'regions': regs}
 
+_ANO = {'obj': None, 't': 0}
+def anomalies_now(max_age=90):
+    """11.12: built by the poller every 60 s (~15 ms with the shared 28-day windows); a request builds only if it is stuck."""
+    o = _ANO['obj']
+    if o is None or time.time() - _ANO['t'] > max_age:
+        o = alerts_anomalies.build(S); _ANO['obj'], _ANO['t'] = o, time.time()
+        try: alerts_anomalies.log_new(o)
+        except (OSError, ValueError) as e: print(iso(now()), 'anomaly log', type(e).__name__, str(e)[:120], flush=True)
+    return o
+
+def anomalies_api(q, meta):
+    o = anomalies_now(); want = set(filt_regions(q)); L = lang_names(q)
+    fl = [f for f in o['anomalies'] if not want or f.get('region') in want or (f.get('region') is None and (not f.get('regions') or want & set(f['regions'])))]
+    if q.get('min', [''])[0] in ('medium', 'high'):
+        keep = {'medium': ('medium', 'high'), 'high': ('high',)}[q['min'][0]]; fl = [f for f in fl if f['severity'] in keep]
+    if L: fl = [{k: v for k, v in f.items() if k not in ('en', 'ru')} | {'text': f[L]} for f in fl]
+    out = {**meta, **{k: v for k, v in o.items() if k not in ('anomalies', 'count')}, 'count': len(fl), 'anomalies': fl,
+           'method': 'Deterministic detectors, no AI: each flag gives the observed value and the norm from the last 28 days of 5-minute '
+                     'snapshots (the region\'s own, or all regions for national_load and onset_wave). Rebuilt every 60 s. Kinds: national_load, '
+                     'onset_wave, long_alert, odd_hour, flicker, stale_alert, source_dark. Region level only; an anomaly says the record is '
+                     'unusual, not why. Stale or dark means unknown, never all-clear; sirens and official MChS messages come first.'}
+    try: h = int(q.get('recent', ['0'])[0])
+    except ValueError: return 400, {'error': 'recent must be hours 1-72'}
+    if h:
+        if not 1 <= h <= 72: return 400, {'error': 'recent must be hours 1-72'}
+        out['recent'] = [d for d in alerts_anomalies.recent(h) if not want or d.get('region') in want or d.get('region') is None]
+    return out
+
 def insights_api(q, meta):
     date = q.get('date', [''])[0]
     if date:
@@ -1097,6 +1126,7 @@ def api(path, q):
     if path in ('/api/v1/connectivity', '/api/v1/connectivity/history', '/api/v1/connectivity/stats'): return conn_api(path, q, meta)
     if path == '/api/v1/guidance': return {**meta, **alerts_guidance.table()}
     if path == '/api/v1/insights': return insights_api(q, meta)
+    if path == '/api/v1/anomalies': return anomalies_api(q, meta)
     if path == '/api/v1/quality': return quality_api(q, meta)
     if path == '/api/v1/latency': return latency_api(q, meta)
     if path == '/api/v1/rules':
@@ -1152,6 +1182,7 @@ def api(path, q):
             return {**rs, 'iso_3166_2': iso_code(r), 'guidance': alerts_guidance.for_state(rs, L), 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'),
                     'hours_24h': hours(ints1, r), 'alerts_24h': len(ints1.get(r, [])), 'hours_7d': hours(ints7, r), 'alerts_7d': len(ints7.get(r, [])),
                     'recent': ints7.get(r, [])[-10:], 'internet': net_state(r), 'connectivity': conn_state(r), 'insight': insight_short(r),
+                    'anomalies': [{k: f[k] for k in ('kind', 'severity', 'value', 'norm', L or 'en') if k in f} for f in (_ANO['obj'] or {}).get('anomalies', []) if f.get('region') == r],
                     'context': live_context(ints28.get(r, []), rs, t)}
         prec = 'intervals come from 5-minute snapshots: +-5 min'
         if len(codes) == 1: return {**meta, **one(codes[0]), 'precision': prec}
@@ -1221,7 +1252,7 @@ ENDPOINTS = ['/api/v1/status', '/api/v1/regions', '/api/v1/active', '/api/v1/reg
              '/api/v1/stats.csv', '/api/v1/history.csv?region=CODE', '/api/v1/calendar.ics?region=CODE',
              '/api/v1/internet', '/api/v1/internet/history', '/api/v1/internet/stats', '/api/v1/internet/whitelist', '/api/v1/simple?region=CODE&what=internet',
              '/api/v1/connectivity', '/api/v1/connectivity/history?region=CODE', '/api/v1/connectivity/stats', '/api/v1/simple?region=CODE&what=connectivity',
-             '/api/v1/insights', '/api/v1/quality?days=7', '/api/v1/latency?days=7', '/api/v1/asof?t=ISO', '/api/v1/rules', '/api/v1/guidance', '/api/v1/changelog', '/api/v1/changelog.atom', '/api/v1/openapi.json', '/api/v1/openapi.yaml', '/.well-known/api-catalog', '/api/alerts/ (legacy)']
+             '/api/v1/insights', '/api/v1/anomalies', '/api/v1/quality?days=7', '/api/v1/latency?days=7', '/api/v1/asof?t=ISO', '/api/v1/rules', '/api/v1/guidance', '/api/v1/changelog', '/api/v1/changelog.atom', '/api/v1/openapi.json', '/api/v1/openapi.yaml', '/.well-known/api-catalog', '/api/alerts/ (legacy)']
 
 def text_api(path, q):
     """Non-JSON answers: (code, content_type, body bytes, cache seconds) or None."""
@@ -1384,6 +1415,7 @@ def openapi():
         '/api/v1/asof': {'get': {'summary': "What the map showed at a past moment t, and which rule version made it: the last 5-minute snapshot before t plus the live change records after it (exact to the second since 2 Dec 04:30Z; snapshot-only before, from 2 Nov). Per region: state, stale, from (snapshot|change), retracted_later when a later retraction cancelled what was shown, log_gap when the change log is missing a step. known=false when our recorder was down", 'parameters': [P('t', 'ISO time, e.g. 2026-12-03T21:00:00Z', True), reg], 'responses': ok}},
         '/api/v1/rules': {'get': {'summary': "Every version of the rules that turn channel posts into region states, with the time it went live (service restart, or commit time where no restart was logged), kind (source, ageing, parsing, resilience, filter, since, display) and the regions it touched; at=ISO gives the version in effect then", 'parameters': [P('at', 'ISO time'), P('region', 'one region code: only versions that touched it or all regions')], 'responses': ok}},
         '/api/v1/insights': {'get': {'summary': "Daily analysis by errata: the last complete Moscow day per region against its own 21-day normal (label: highest_28d, above_normal, usual, below_normal, quiet, none, unknown), 7-day trend, usual alert hours (Moscow), median alert length, headlines EN/RU. Rebuilt after Moscow midnight, valid until valid_until", 'parameters': [reg, P('lang', 'ru or en: headlines as one text field'), P('date', 'YYYY-MM-DD: an archived day'), P('full', '1 also lists regions with no alerts at all')], 'responses': ok}},
+        '/api/v1/anomalies': {'get': {'summary': "Live anomalies, rebuilt every 60 s by deterministic detectors (no AI): national_load (regions under alert now vs every snapshot of 28 days, with percentile and level usual/high/very_high/highest_28d; always in national{}), onset_wave (alerts started in the last hour vs rolling hours of 28 days), long_alert (current alert longer than 90% of the region's own 28-day episodes), odd_hour (started in a Moscow hour that held <5% of its onsets), flicker (>=4 on/off switches in an hour), stale_alert and source_dark (unknown, not all-clear). Each flag: value, norm, severity, EN/RU text", 'parameters': [reg, P('lang', 'ru or en: one text field'), P('min', 'medium or high: drop lower severities'), P('recent', 'hours 1-72: also the start/end log of flags')], 'responses': ok}},
         '/api/v1/latency': {'get': {'summary': 'Per-region delay of each step for official alerts: when the authority says the regime began (declared, if the post states it), when it posted, when our collector showed it; medians, 90th percentile and max in minutes, for onsets and all-clears', 'parameters': [reg, P('days', '1-30, default 7')], 'responses': ok}},
         '/api/v1/quality': {'get': {'summary': "Source-quality scorecard per region over the last N days: alert hours decided by the official channel vs news relays, stale-held hours, hours the official channel could not be read, how alerts ended (all-clear word vs dropped), collector lag, snapshot gaps, retracted hours, and flags. No single grade", 'parameters': [reg, P('days', '1-30, default 7')], 'responses': ok}},
         '/api/v1/changelog': {'get': {'summary': 'API changelog (JSON); .atom for a feed reader', 'responses': ok}},
@@ -1722,6 +1754,7 @@ def poller():
             ver = (S.live_m, tuple(sorted(S.snap_m.items())), S.seq, getattr(S, 'kb_m', None), getattr(S, 'net_m', None), getattr(S, 'conn_m', None))
             for d in (1, 7, 28): S.windows(d, fresh=True)   # 11.12: fill the minute's shared windows here, so no request pays for them
             insights_now(refresh_age=480)   # 11.12: rebuilt here before any request finds it older than 10 min
+            if time.time() - _ANO['t'] >= 60: anomalies_now(max_age=0)
             if ver != seen_ver: seen_ver = ver; warm_cache()
         except Exception as e: print(iso(now()), 'poll error', type(e).__name__, str(e)[:200], flush=True)
         time.sleep(2)

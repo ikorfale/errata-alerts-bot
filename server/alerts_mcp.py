@@ -43,6 +43,13 @@ TOOLS = [
      'description': 'Look up region codes by name or partial name; returns code, ISO 3166-2 code and names in English and Russian.',
      'inputSchema': {'type': 'object', 'properties': {'query': {'type': 'string'}}, 'required': ['query']},
      'annotations': {'readOnlyHint': True, 'openWorldHint': False}},
+    {'name': 'get_anomalies', 'title': 'What is unusual right now',
+     'description': 'Live anomalies from deterministic detectors (rebuilt every 60 s): how many regions are under alert now against '
+                    'the last 28 days (percentile, level), a wave of new alerts in the last hour, alerts longer than 90% of the '
+                    "region's own, alerts at an unusual hour, flickering on/off, stale alerts and unreadable official channels. "
+                    'Each flag has the value, the norm and a sentence in EN/RU. Optional region filter. Says the record is unusual, never why.',
+     'inputSchema': {'type': 'object', 'properties': {'region': {'type': 'string', 'description': 'optional: region code or name'}, 'lang': LANG}},
+     'annotations': {'readOnlyHint': True, 'openWorldHint': False}},
     {'name': 'get_service_status', 'title': 'Is the data fresh?',
      'description': 'Health of the alert feed: age of the last update in seconds, ok flag, number of active regions. Check it before '
                     'trusting a "clear" answer.',
@@ -124,6 +131,11 @@ def call(name, a, ctx):
         hits = find(a.get('query'), names, 8)
         return {'matches': [{'code': r, 'iso_3166_2': {'RU-MOS': 'RU-MOW', 'RU-MOW': 'RU-MOS'}.get(r, r),
                              'name_en': names[r].get('en'), 'name_ru': names[r].get('ru')} for r in hits]}
+    if name == 'get_anomalies':
+        q = {'lang': [lang]}
+        if a.get('region'): q['region'] = [one_region(a.get('region'), names)]
+        d = get('/api/v1/anomalies', q)
+        return {k: v for k, v in d.items() if k not in ('docs', 'api_notice')}
     if name == 'get_service_status':
         d = get('/api/v1/status')
         return {k: d.get(k) for k in ('updated', 'ok', 'age_seconds', 'refresh_seconds', 'regions_active', 'history_from')}
