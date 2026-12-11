@@ -86,6 +86,16 @@ Settings: `ALERTS_API` (default `https://api.errata.page/v1`), `BOT_UA` (please 
 
 The same feed works for a map, a home-automation trigger, a Discord or Matrix bot. The fields (`active`, `cleared`, `missile_recent`, `source`, `official_sources`, schema version) are documented at https://api.errata.page/docs/ (the legacy https://pulse.errata.page/alerts/api/ still works). Fields are only ever added, never renamed. Free to use with a link to the map.
 
+## For AI assistants: MCP server
+
+The API is also a remote MCP server at `https://api.errata.page/mcp` (Streamable HTTP, no key, no session), so Claude, ChatGPT, Cursor, VS Code or any MCP client can ask "is there an alert in Kursk oblast now?" directly. Six read-only tools: `get_region_alert`, `list_active_alerts`, `get_alert_history`, `rank_regions_by_alert_hours`, `find_region`, `get_service_status`; regions by code or by English/Russian name. Every answer carries the caveat an assistant must pass on: stale data means unknown, never all-clear.
+
+```sh
+claude mcp add --transport http errata-alerts https://api.errata.page/mcp
+```
+
+The handler is [`server/alerts_mcp.py`](server/alerts_mcp.py), standard library only.
+
 ## The API server itself (open source)
 
 The server behind https://api.errata.page is in [`server/alerts_api.py`](server/alerts_api.py): one Python file, standard library only, MIT like the rest of this repo. It is an exported copy of the code that runs in production; the export only swaps local paths for environment variables (`ALERTS_DATA_DIR`, `ALERTS_STATE_DIR`, `ALERTS_REGIONS_FILE`, `ALERTS_CHANGELOG_FILE`, `ALERTS_API_PORT`).

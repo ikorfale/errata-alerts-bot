@@ -44,6 +44,20 @@ def main():
             print('ok  ', 'region/A,B combined')
         except Exception as e:
             fails += 1; print('FAIL', 'region/A,B', e)
+        # MCP (Streamable HTTP, stateless): initialize, tools/list, one tool call by region name
+        try:
+            def rpc(obj):
+                rq = urllib.request.Request(base + 'mcp', data=json.dumps(obj).encode(), headers={'Content-Type': 'application/json'})
+                return json.loads(urllib.request.urlopen(rq, timeout=5).read())
+            i = rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 't', 'version': '1'}}})
+            assert i['result']['protocolVersion'] == '2025-06-18' and 'tools' in i['result']['capabilities']
+            names = [t['name'] for t in rpc({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'})['result']['tools']]
+            assert 'get_region_alert' in names
+            c = rpc({'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': 'get_region_alert', 'arguments': {'region': regs[0]}}})['result']
+            assert not c['isError'] and c['structuredContent']['region'] == regs[0] and 'caveat' in c['structuredContent']
+            print('ok  ', 'mcp initialize/tools/list/tools/call')
+        except Exception as e:
+            fails += 1; print('FAIL', 'mcp', e)
         sys.exit(1 if fails else 0)
     finally:
         p.terminate(); p.wait(5); shutil.rmtree(state, ignore_errors=True)

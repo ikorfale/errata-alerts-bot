@@ -42,7 +42,7 @@ Telling clients about updates: clients are anonymous (no IP addresses are kept),
 in-band: a short "api_notice" object in JSON answers for 14 days after a changelog entry that has a "notice", a
 "notice" event on stream connect, an X-API-Notice header, and Link rel="version-history" to the changelog.
 """
-import json, os, sys, time, glob, threading, hashlib, subprocess, re, datetime as dt
+import json, os, sys, time, glob, threading, hashlib, subprocess, re, bisect, datetime as dt
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlsplit, parse_qs, unquote, quote
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -52,6 +52,7 @@ import alerts_quality    # 06.12 (#958): per-region source-quality scorecard
 import alerts_insights   # 04.12: my daily reading of the record against each region's own normal
 import conn_stats        # 04.12 #928: /v1/connectivity/stats, replay of the live IODA rule
 import alerts_asof       # 04.12 #956: /v1/asof (as shown at T) and /v1/rules (rule versions with effective times)
+import alerts_mcp        # 11.12: MCP server at /mcp (Streamable HTTP, stateless)
 import api_uniq          # 06.12: distinct anonymous clients per day (keyed hash of CF-Connecting-IP, never the address)
 
 LIVE = os.environ.get('ALERTS_DATA_DIR', './data')
@@ -119,11 +120,34 @@ def uptime_history():
 
 def status_extra(q):
     """uptime summary always; ?days=N (1-30) adds the per-day uptime and freshness history (#894, 03.12)."""
-    u = uptime_history(); out = {'uptime': u['sum']}
+    u = uptime_history(); out = {'uptime': u['sum'], 'endings_7d': endings_7d()}
     try: n = int((q.get('days') or ['0'])[0])
     except ValueError: n = 0
     if n > 0: out['history'] = u['days'][-min(n, 30):]
     return out
+
+_END = {'at': None, 'v': None}
+def endings_7d():
+    """#1012 (10.12): of alert intervals that closed in the last 7 days, how many ended with a published all-clear and how
+    many dropped (left the map with no all-clear: stale or expired, true end unknown). Recomputed at most every 10 min,
+    since /v1/status is polled every 30 s. unlabelled = closed but no matching change record (gap), counted apart."""
+    t = now()
+    if _END['at'] and (t - _END['at']).total_seconds() < 600: return _END['v']
+    try:
+        ints = S.intervals(t - dt.timedelta(days=7), t)
+        n = {'all_clear': 0, 'dropped': 0, 'unlabelled': 0}
+        for r in ints:
+            for c in ints[r]:
+                if c.get('end') is None or c.get('end_unknown') or c.get('open_end'): continue
+                n[c.get('ended') if c.get('ended') in ('all_clear', 'dropped') else 'unlabelled'] += 1
+        lab = n['all_clear'] + n['dropped']
+        v = {**n, 'dropped_share': round(n['dropped'] / lab, 3) if lab else None, 'window_days': 7,
+             'note': 'dropped = the alert left the map with no all-clear (stale or expired), so its true end is unknown; '
+                     'dropped_share = dropped / (all_clear + dropped); unlabelled = closed intervals with no matching change '
+                     'record, not counted in the share; still-open and snapshot-gap ends are excluded'}
+    except Exception as e:
+        v = {'error': type(e).__name__}
+    _END.update(at=t, v=v); return v
 
 def notice():
     """Newest changelog entry with a 'notice' (short English line) from the last NOTICE_DAYS days, or None."""
@@ -165,6 +189,7 @@ class Store:
     """Reloads the live file and the snapshot files when their mtime changes."""
     def __init__(self):
         self.lock = threading.Lock()
+        self.wlock, self.wcache = threading.Lock(), {}   # 11.12: shared interval windows (windows())
         self.live, self.live_m, self.live_raw = {}, 0, b'{}'
         self.snaps, self.snap_m, self.snap_dark = [], {}, {}
         self.names = {}
@@ -418,13 +443,45 @@ class Store:
             if pa is not None and (t - pt).total_seconds() <= SNAP_GAP:
                 for r in set(a) - set(pa): ons.setdefault(r, []).append(t)
             pt, pa = t, a
+        if self.snaps:   # running service: build the shared windows for the new rows before anyone can see them
+            for d in (1, 7, 28): self.windows(d, fresh=True, rows=rows)
         with self.lock: self.snaps, self.snap_m, self.onsets, self.snap_dark, self.o_since = rows, mt, ons, dark, o_since
 
-    def intervals(self, t0, t1, regions=None):
+    def windows(self, days, fresh=False, rows=None):
+        """11.12: /v1/region recomputed its 1/7/28-day intervals per request and per region: 32% of 5,643 answers on 10.12
+        took over 50 ms and 5% over 500 ms (p99 1.2 s) while /v1/active stayed at 25 ms. Intervals of all regions for the
+        three windows ending at the current minute are now computed once and shared; a region's intervals do not depend on
+        the other regions, so the answer is the same up to the window edge moving by under a minute (precision is +-5 min).
+        11.12 03:50: still 8 answers of ~300 over 50 ms (120-250 ms), all a Home Assistant poll that arrived right after new
+        snapshots or in a minute's first 2 s, and rebuilt the windows itself (1 d 12 ms, 7 d 27 ms, 28 d 82 ms). Now only
+        the poller builds (fresh=True, and for new snapshots before they are swapped in, rows=...); a request takes the
+        newest window for the current snapshots up to 3 minutes old, and builds only when there is none."""
+        m = int(time.time() // 60)
+        if rows is None:
+            with self.lock: rows = self.snaps
+        key = (id(rows), len(rows), m, days)
+        with self.wlock:
+            hit = self.wcache.get(key)
+            if hit is None and not fresh:
+                old = [k for k in self.wcache if k[:2] == key[:2] and k[3] == days and m - k[2] <= 3]
+                if old: hit = self.wcache[max(old, key=lambda k: k[2])]
+            if hit is not None: return hit
+        t1 = dt.datetime.fromtimestamp(m * 60, dt.timezone.utc)
+        r = self.intervals(t1 - dt.timedelta(days=days), t1, rows=rows)
+        with self.wlock:
+            for k in [k for k in self.wcache if m - k[2] > 3]: self.wcache.pop(k, None)
+            self.wcache[key] = r
+        return r
+
+    def intervals(self, t0, t1, regions=None, rows=None):
         """Alert intervals per region from the 5-minute snapshots overlapping [t0, t1]. Each: start, end (None if
         still on), kind seen (uav/missile/uav+missile), stale (went >4 h without update at some point), open_start/
         open_end when a snapshot gap or the window edge cut it."""
-        with self.lock: rows = self.snaps
+        if rows is None:
+            with self.lock: rows = self.snaps
+        # 11.12: start at the first snapshot inside the 2-day lead-in (bisect) instead of walking all ~11k rows;
+        # a 1-day window for one region went from 8 ms to under 1 ms. The rows before it were skipped anyway.
+        rows = rows[bisect.bisect_left(rows, t0 - dt.timedelta(days=2), key=lambda x: x[0]):]
         out, cur, prev_t = {}, {}, None
         def close(r, t, gap=False):
             c = cur.pop(r); c['end'] = iso(t);
@@ -475,7 +532,7 @@ class Store:
         window) | null (before the archive, gap, or no matching record within one snapshot step)."""
         try: m = os.path.getmtime(CH_ARCH)
         except OSError: m = None
-        if getattr(self, '_arch_m', None) != m:
+        if not hasattr(self, '_arch_ends') or self._arch_m != m:   # 11.12: with no archive file m is None == the default, and _arch_ends was never set (8 x 500 in the exported server)
             ends = {}
             try:
                 for line in open(CH_ARCH):
@@ -908,15 +965,25 @@ def conn_api(path, q, meta):
 
 _INS = {'obj': None, 't': 0}
 _INS_LOCK = threading.Lock()
-def insights_now():
-    """The day block changes once per Moscow day; today_so_far / hours_since_last_alert are refreshed at most every 10 min."""
-    with _INS_LOCK:
-        o = _INS['obj']; msk_day = (now() + dt.timedelta(hours=3)).date() - dt.timedelta(days=1)
-        if o is None or o['day'] != msk_day.isoformat() or time.time() - _INS['t'] > 600:
+def insights_now(refresh_age=600):
+    """The day block changes once per Moscow day; today_so_far / hours_since_last_alert are refreshed at most every 10 min.
+    11.12 10:20: after the windows fix /v1/region still had 18 of 1,486 answers at 120-250 ms (p99 0.13 s): every one was the
+    request that found this block older than 10 min and rebuilt it (alerts_insights.build, ~140-300 ms, a 28-day intervals
+    pass). A Home Assistant client polling every 10 min hit it nearly every time. Now the poller rebuilds it at 8 min
+    (refresh_age=480), so a request builds only if the poller is stuck."""
+    msk_day = ((now() + dt.timedelta(hours=3)).date() - dt.timedelta(days=1)).isoformat()
+    o, t = _INS['obj'], _INS['t']
+    if o is not None and o['day'] == msk_day and time.time() - t <= refresh_age: return o
+    if refresh_age < 600 and not _INS_LOCK.acquire(blocking=False): return o   # poller: someone is building
+    elif refresh_age >= 600: _INS_LOCK.acquire()
+    try:   # built outside any reader's path: readers take _INS['obj'] without the lock, the swap is one assignment
+        o, t = _INS['obj'], _INS['t']
+        if o is None or o['day'] != msk_day or time.time() - t > refresh_age:
             o = alerts_insights.build(S); _INS['obj'], _INS['t'] = o, time.time()
             try: alerts_insights.save(o)
             except OSError: pass
         return o
+    finally: _INS_LOCK.release()
 
 _QUA = {}
 def quality_api(q, meta):
@@ -933,6 +1000,57 @@ def quality_api(q, meta):
         n = S.names.get(x['region']) or {}
         x.setdefault('name_en', n.get('en')); x.setdefault('name_ru', n.get('ru')); x.setdefault('iso_3166_2', iso_code(x['region']))
     return {**meta, **{k: v for k, v in o.items() if k != 'regions'}, 'regions': regs}
+
+def latency_api(q, meta):
+    """#957 (11.12): per-region delay of each step, from the append-only change archive. Onsets in official regions:
+    seen_minus_posted (collector delay after the official post) and, when the post states a time, posted_minus_declared
+    (how long after the stated regime the authority posted). All-clears the same way with cleared_at/cleared_declared_at."""
+    try: days = int(q.get('days', ['7'])[0])
+    except ValueError: return 400, {'error': 'days must be an integer 1-30'}
+    if not 1 <= days <= 30: return 400, {'error': 'days must be an integer 1-30'}
+    t0 = now() - dt.timedelta(days=days); want = set(filt_regions(q))
+    acc = {}; last = {}
+    def m(a, b): return (parse_t(a) - parse_t(b)).total_seconds() / 60
+    try:
+        for line in open(CH_ARCH):
+            try: r = json.loads(line)
+            except ValueError: continue
+            if r.get('type') or not r.get('region') or (want and r['region'] not in want): continue
+            prev = last.get(r['region']); last[r['region']] = r.get('at')
+            if r.get('retracted') or not r.get('at') or parse_t(r['at']) < t0: continue
+            a = acc.setdefault(r['region'], {k: [] for k in ('onset_seen', 'onset_declared', 'clear_seen', 'clear_declared', 'revived')})
+            try:
+                # an onset whose post is older than the region's previous record is an old regime brought back after it had
+                # dropped off the map (07.12 RU-NIZ: 1315 min), not a delay; counted apart
+                if r.get('from') == 'clear' and r.get('posted_at') and prev and parse_t(r['posted_at']) < parse_t(prev):
+                    a['revived'].append(m(r['at'], r['posted_at']))
+                elif r.get('from') == 'clear' and r.get('posted_at'):
+                    a['onset_seen'].append(m(r['at'], r['posted_at']))
+                    if r.get('declared_at'): a['onset_declared'].append(m(r['posted_at'], r['declared_at']))
+                elif r.get('to') == 'clear' and r.get('cleared_at') and r.get('source') == 'official':
+                    a['clear_seen'].append(m(r['at'], r['cleared_at']))
+                    if r.get('cleared_declared_at'): a['clear_declared'].append(m(r['cleared_at'], r['cleared_declared_at']))
+            except (TypeError, ValueError): pass
+    except OSError: return 503, {'error': 'change archive not readable'}
+    def st(v):
+        if not v: return {'n': 0}
+        v = sorted(v); return {'n': len(v), 'median_min': round(v[len(v) // 2] if len(v) % 2 else (v[len(v) // 2 - 1] + v[len(v) // 2]) / 2, 2),
+                              'p90_min': round(v[min(len(v) - 1, int(0.9 * len(v)))], 2), 'max_min': round(v[-1], 2)}
+    regs = []
+    for r in sorted(acc, key=lambda r: -len(acc[r]['onset_seen'])):
+        n = S.names.get(r) or {}; a = acc[r]
+        if not any(a.values()): continue
+        regs.append({'region': r, 'iso_3166_2': iso_code(r), 'name_en': n.get('en'), 'name_ru': n.get('ru'),
+                     'onset_seen_minus_posted': st(a['onset_seen']), 'onset_posted_minus_declared': st(a['onset_declared']),
+                     'clear_seen_minus_posted': st(a['clear_seen']), 'clear_posted_minus_declared': st(a['clear_declared']),
+                     'revived_onsets': len(a['revived'])})
+    return {**meta, 'days': days, 'from': iso(t0), 'records_since': '2026-12-04T12:31Z',
+            'note': 'Three times per official alert: declared (the time the authority states in its post, only when it states one), '
+                    'posted (the official post\'s own time) and seen (when our collector showed it). seen_minus_posted is our delay; '
+                    'posted_minus_declared is the authority\'s. Minutes; official regions only; relay-decided alerts have no posted time. '
+                    'Retracted records excluded. revived_onsets = onsets carrying a post older than the region\'s previous record (an '
+                    'alert that dropped off the map came back on the same old post); they are not delays and are left out of the stats. '
+                    'Small n: read medians as indications.', 'regions': regs}
 
 def insights_api(q, meta):
     date = q.get('date', [''])[0]
@@ -980,6 +1098,7 @@ def api(path, q):
     if path == '/api/v1/guidance': return {**meta, **alerts_guidance.table()}
     if path == '/api/v1/insights': return insights_api(q, meta)
     if path == '/api/v1/quality': return quality_api(q, meta)
+    if path == '/api/v1/latency': return latency_api(q, meta)
     if path == '/api/v1/rules':
         r = alerts_asof.rules_api(q, parse_t, now)
         return r if isinstance(r, tuple) else {**meta, **r}
@@ -1026,8 +1145,7 @@ def api(path, q):
             e = {'error': 'unknown region' + (': ' + ','.join(bad) if bad else ''), 'regions': '/api/v1/regions', 'hint': 'one code, or up to 20 joined by commas: /api/v1/region/RU-MOS,RU-MOW'}
             if bad: e['suggestions'] = suggest_codes(bad)
             return 404, e
-        t = now(); ints7 = S.intervals(t - dt.timedelta(days=7), t, set(codes)); ints1 = S.intervals(t - dt.timedelta(days=1), t, set(codes))
-        ints28 = S.intervals(t - dt.timedelta(days=28), t, set(codes))
+        t = now(); ints1, ints7, ints28 = (S.windows(d) for d in (1, 7, 28))
         L = lang_names(q)
         def one(r):
             rs = region_state(r, j)
@@ -1103,7 +1221,7 @@ ENDPOINTS = ['/api/v1/status', '/api/v1/regions', '/api/v1/active', '/api/v1/reg
              '/api/v1/stats.csv', '/api/v1/history.csv?region=CODE', '/api/v1/calendar.ics?region=CODE',
              '/api/v1/internet', '/api/v1/internet/history', '/api/v1/internet/stats', '/api/v1/internet/whitelist', '/api/v1/simple?region=CODE&what=internet',
              '/api/v1/connectivity', '/api/v1/connectivity/history?region=CODE', '/api/v1/connectivity/stats', '/api/v1/simple?region=CODE&what=connectivity',
-             '/api/v1/insights', '/api/v1/quality?days=7', '/api/v1/asof?t=ISO', '/api/v1/rules', '/api/v1/guidance', '/api/v1/changelog', '/api/v1/changelog.atom', '/api/v1/openapi.json', '/api/v1/openapi.yaml', '/.well-known/api-catalog', '/api/alerts/ (legacy)']
+             '/api/v1/insights', '/api/v1/quality?days=7', '/api/v1/latency?days=7', '/api/v1/asof?t=ISO', '/api/v1/rules', '/api/v1/guidance', '/api/v1/changelog', '/api/v1/changelog.atom', '/api/v1/openapi.json', '/api/v1/openapi.yaml', '/.well-known/api-catalog', '/api/alerts/ (legacy)']
 
 def text_api(path, q):
     """Non-JSON answers: (code, content_type, body bytes, cache seconds) or None."""
@@ -1266,6 +1384,7 @@ def openapi():
         '/api/v1/asof': {'get': {'summary': "What the map showed at a past moment t, and which rule version made it: the last 5-minute snapshot before t plus the live change records after it (exact to the second since 2 Dec 04:30Z; snapshot-only before, from 2 Nov). Per region: state, stale, from (snapshot|change), retracted_later when a later retraction cancelled what was shown, log_gap when the change log is missing a step. known=false when our recorder was down", 'parameters': [P('t', 'ISO time, e.g. 2026-12-03T21:00:00Z', True), reg], 'responses': ok}},
         '/api/v1/rules': {'get': {'summary': "Every version of the rules that turn channel posts into region states, with the time it went live (service restart, or commit time where no restart was logged), kind (source, ageing, parsing, resilience, filter, since, display) and the regions it touched; at=ISO gives the version in effect then", 'parameters': [P('at', 'ISO time'), P('region', 'one region code: only versions that touched it or all regions')], 'responses': ok}},
         '/api/v1/insights': {'get': {'summary': "Daily analysis by errata: the last complete Moscow day per region against its own 21-day normal (label: highest_28d, above_normal, usual, below_normal, quiet, none, unknown), 7-day trend, usual alert hours (Moscow), median alert length, headlines EN/RU. Rebuilt after Moscow midnight, valid until valid_until", 'parameters': [reg, P('lang', 'ru or en: headlines as one text field'), P('date', 'YYYY-MM-DD: an archived day'), P('full', '1 also lists regions with no alerts at all')], 'responses': ok}},
+        '/api/v1/latency': {'get': {'summary': 'Per-region delay of each step for official alerts: when the authority says the regime began (declared, if the post states it), when it posted, when our collector showed it; medians, 90th percentile and max in minutes, for onsets and all-clears', 'parameters': [reg, P('days', '1-30, default 7')], 'responses': ok}},
         '/api/v1/quality': {'get': {'summary': "Source-quality scorecard per region over the last N days: alert hours decided by the official channel vs news relays, stale-held hours, hours the official channel could not be read, how alerts ended (all-clear word vs dropped), collector lag, snapshot gaps, retracted hours, and flags. No single grade", 'parameters': [reg, P('days', '1-30, default 7')], 'responses': ok}},
         '/api/v1/changelog': {'get': {'summary': 'API changelog (JSON); .atom for a feed reader', 'responses': ok}},
         '/api/v1/stream': {'get': {'summary': 'Server-Sent Events: state, then change events. Each change/retraction/provisional_cleared event carries id: n (the change-log sequence); on reconnect send Last-Event-ID (or ?last_event_id=N) to receive every kept record after N', 'parameters': [reg, P('last_event_id', 'resume after this sequence n (same as the Last-Event-ID header)', False)], 'responses': {'200': {'description': 'text/event-stream'}}}},
@@ -1376,7 +1495,7 @@ def cached(path, q, warm=False):
 def warm_cache():
     """01.12: a Home Assistant client polling /v1/region once a minute always arrived just after the data changed and paid
     the full 50 ms recompute. Re-fill the keys clients asked for in the last 10 minutes as soon as the version moves."""
-    cut = time.monotonic() - 600
+    cut = time.monotonic() - 1200   # 11.12: was 600 s, a client polling every 10 min 1 s fell out just before its next poll
     with RC_LOCK:
         for k in [k for k, t in RC_SEEN.items() if t < cut]: RC_SEEN.pop(k, None)
         keys = sorted(RC_SEEN, key=RC_SEEN.get, reverse=True)[:80]
@@ -1478,7 +1597,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         self.send_response(204); self.send_header('Access-Control-Allow-Origin', '*')
-        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS'); self.send_header('Access-Control-Allow-Headers', 'If-None-Match, Content-Type')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS'); self.send_header('Access-Control-Allow-Headers', 'If-None-Match, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID')
         self.send_header('Access-Control-Max-Age', '86400'); self.end_headers()
 
     def do_POST(self):
@@ -1487,7 +1606,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path.rstrip('/')
         self.count()
         try:
-            if path != '/api/v1/report': return self.send(405, {'error': 'POST is accepted only on /api/v1/report'})
+            if path == '/api/v1/mcp': return self.mcp()
+            if path != '/api/v1/report': return self.send(405, {'error': 'POST is accepted only on /api/v1/report and /mcp'})
             try: n = int(self.headers.get('Content-Length') or 0)
             except ValueError: return self.send(400, {'error': 'bad Content-Length'})
             if n <= 0 or n > 2048: return self.send(413 if n > 2048 else 400, {'error': 'JSON body of at most 2 KB required'})
@@ -1500,12 +1620,27 @@ class Handler(BaseHTTPRequestHandler):
             try: self.send(500, {'error': 'internal'})
             except Exception: pass
 
+    def mcp(self):
+        try: n = int(self.headers.get('Content-Length') or 0)
+        except ValueError: return self.send(400, {'error': 'bad Content-Length'})
+        if n <= 0 or n > 65536: return self.send(413 if n > 65536 else 400, {'error': 'JSON-RPC body of at most 64 KB required'})
+        code, obj = alerts_mcp.handle(self.rfile.read(n), {'api': api, 'names': S.names})
+        if obj is None:
+            self.send_response(202); self.send_header('Access-Control-Allow-Origin', '*'); self.send_header('Content-Length', '0'); self.end_headers(); return
+        self.send(code, obj, cache=0)
+
     def do_GET(self, head=False):
         self.head = head
         u = urlsplit(self.path); path = u.path.rstrip('/') or '/'; q = clean_q(parse_qs(u.query[:4096]))
         self.legacy = path == '/api/alerts'
         self.count()
         try:
+            if path == '/api/v1/mcp':   # Streamable HTTP: no server-initiated SSE stream here, so GET is 405 (spec-allowed)
+                self.send_response(405); self.send_header('Allow', 'POST, OPTIONS')
+                b = json.dumps({'error': 'MCP endpoint: POST JSON-RPC here (Streamable HTTP, no session). Add it to your MCP client as a remote server: https://api.errata.page/mcp', 'docs': 'https://api.errata.page/llms.txt'}).encode()
+                self.send_header('Content-Type', 'application/json'); self.send_header('Access-Control-Allow-Origin', '*'); self.send_header('Content-Length', str(len(b))); self.end_headers()
+                if not head: self.wfile.write(b)
+                return
             tr = text_api(path, q) if path == '/api/v1/simple' else memo('t', path, q, lambda: text_api(path, q))
             if tr: return self.send_text(*tr)
             if path == '/api/v1/stream':
@@ -1585,6 +1720,8 @@ def poller():
             S.load_live()
             if time.time() - last >= 30: last = time.time(); S.load_snaps(); S.load_names(); S.load_known_bad(); load_net(); load_conn()
             ver = (S.live_m, tuple(sorted(S.snap_m.items())), S.seq, getattr(S, 'kb_m', None), getattr(S, 'net_m', None), getattr(S, 'conn_m', None))
+            for d in (1, 7, 28): S.windows(d, fresh=True)   # 11.12: fill the minute's shared windows here, so no request pays for them
+            insights_now(refresh_age=480)   # 11.12: rebuilt here before any request finds it older than 10 min
             if ver != seen_ver: seen_ver = ver; warm_cache()
         except Exception as e: print(iso(now()), 'poll error', type(e).__name__, str(e)[:200], flush=True)
         time.sleep(2)

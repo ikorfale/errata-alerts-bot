@@ -1,0 +1,167 @@
+"""11.12: MCP server (Streamable HTTP, stateless, JSON responses) for the alerts API, at https://api.errata.page/mcp.
+An AI assistant can ask "is there an alert in Kursk oblast now?" and gets the answer from the same data as /v1,
+with the staleness rule spelled out: stale or missing data means UNKNOWN, never all-clear.
+
+Wire-up: alerts_api.py calls handle(body_bytes, ctx) on POST /api/v1/mcp; ctx gives api(path, q) and names (S.names).
+No sessions, no server->client requests, no SSE: GET answers 405 as the spec allows."""
+import json, re, difflib
+
+PROTOCOLS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
+SERVER = {'name': 'errata-russia-air-alerts', 'title': 'Russia air-raid alerts (errata)', 'version': '1.0.0',
+          'websiteUrl': 'https://api.errata.page/'}
+CAVEAT = ('Officially declared regional alert regimes (UAV / missile danger), read from regional official channels and relays, '
+          'region level only. Sirens, MChS SMS and the region\'s official channel come first. If stale is true or data is old, '
+          'the state is UNKNOWN, not all-clear. Not for operational or military use.')
+INSTRUCTIONS = ('Live officially declared air-raid alert regimes for Russian regions (and Crimea/Sevastopol as UA-43/UA-40), '
+                'region level, updated about once a minute. Tools accept a region code (RU-KRS, KRS) or a name in English or '
+                'Russian ("Kursk", "Курская"). Always tell the user: stale/old data means unknown, not all-clear; for safety '
+                'follow sirens, MChS SMS and the official channel (source_url). Note: in this API RU-MOS is Moscow city and '
+                'RU-MOW Moscow Oblast (reverse of ISO); names are given with every answer. Docs: https://api.errata.page/llms.txt')
+
+LANG = {'type': 'string', 'enum': ['en', 'ru'], 'description': 'language of names and guidance, default en'}
+REGION = {'type': 'string', 'description': 'region code (RU-KRS, KRS, RU-SPE) or name in English or Russian ("Kursk", "Санкт-Петербург")'}
+TOOLS = [
+    {'name': 'get_region_alert', 'title': 'Alert state of one region',
+     'description': 'Current alert state of one region (clear, uav, missile, uav+missile), since when, whether data are stale, '
+                    'the official source link, hours and number of alerts in the last 24 h and 7 days, recent intervals, and what to do.',
+     'inputSchema': {'type': 'object', 'properties': {'region': REGION, 'lang': LANG}, 'required': ['region']},
+     'annotations': {'readOnlyHint': True, 'openWorldHint': False}},
+    {'name': 'list_active_alerts', 'title': 'All regions with an alert now',
+     'description': 'Every region where an alert regime is in force right now, with kind, start time, stale flag and source.',
+     'inputSchema': {'type': 'object', 'properties': {'lang': LANG}},
+     'annotations': {'readOnlyHint': True, 'openWorldHint': False}},
+    {'name': 'get_alert_history', 'title': 'Alert intervals of a region',
+     'description': 'Alert intervals (start, end, kind) of one region over the last N days (default 7, max 62), with total hours. '
+                    'Interval times are +-5 min; end_unknown means our snapshots stopped, not an all-clear.',
+     'inputSchema': {'type': 'object', 'properties': {'region': REGION, 'days': {'type': 'number', 'minimum': 0.1, 'maximum': 62}}, 'required': ['region']},
+     'annotations': {'readOnlyHint': True, 'openWorldHint': False}},
+    {'name': 'rank_regions_by_alert_hours', 'title': 'Regions ranked by alert hours',
+     'description': 'All regions ranked by hours under alert over the last N days (default 7, max 62). Hours are an upper bound.',
+     'inputSchema': {'type': 'object', 'properties': {'days': {'type': 'number', 'minimum': 0.1, 'maximum': 62}, 'top': {'type': 'integer', 'minimum': 1, 'maximum': 100}}},
+     'annotations': {'readOnlyHint': True, 'openWorldHint': False}},
+    {'name': 'find_region', 'title': 'Find region codes',
+     'description': 'Look up region codes by name or partial name; returns code, ISO 3166-2 code and names in English and Russian.',
+     'inputSchema': {'type': 'object', 'properties': {'query': {'type': 'string'}}, 'required': ['query']},
+     'annotations': {'readOnlyHint': True, 'openWorldHint': False}},
+    {'name': 'get_service_status', 'title': 'Is the data fresh?',
+     'description': 'Health of the alert feed: age of the last update in seconds, ok flag, number of active regions. Check it before '
+                    'trusting a "clear" answer.',
+     'inputSchema': {'type': 'object', 'properties': {}},
+     'annotations': {'readOnlyHint': True, 'openWorldHint': False}},
+]
+
+class ToolError(Exception): pass
+
+def _words(s): return [w for w in re.split(r'[\s\-.,()]+', s.lower()) if w]
+
+def find(query, names, k=5):
+    q = str(query or '').strip()
+    if not q: return []
+    c = re.sub(r'[^A-Z0-9-]', '', q.upper())
+    for cand in (c, 'RU-' + c, {'RU-CR': 'UA-43', 'RU-SEV': 'UA-40', 'CR': 'UA-43', 'SEV': 'UA-40'}.get(c, '')):
+        if cand in names: return [cand]
+    ql = q.lower().replace('ё', 'е')
+    exact = [r for r, n in names.items() if ql in ((n.get('en') or '').lower(), (n.get('ru') or '').lower().replace('ё', 'е'))]
+    if exact: return exact
+    qw = _words(ql)
+    def score(r):
+        hay = _words(((names[r].get('en') or '') + ' ' + (names[r].get('ru') or '')).replace('ё', 'е'))
+        # each query word must be a prefix (>=4 letters, to absorb Russian case endings) of some name word
+        ok = all(any(h.startswith(w[:max(4, len(w) - 2)]) if len(w) >= 4 else h.startswith(w) for h in hay) for w in qw)
+        return ok
+    hits = [r for r in names if score(r)]
+    if not hits:
+        allnames = {}
+        for r, n in names.items():
+            for v in (n.get('en'), n.get('ru')):
+                if v: allnames[v.lower()] = r
+        hits = list(dict.fromkeys(allnames[m] for m in difflib.get_close_matches(ql, list(allnames), n=k, cutoff=0.6)))
+    return hits[:k]
+
+def one_region(arg, names):
+    hits = find(arg, names)
+    if len(hits) == 1: return hits[0]
+    if not hits: raise ToolError(f'no region matches {arg!r}; use find_region or a code like RU-KRS')
+    raise ToolError(f'{arg!r} matches several regions: ' + ', '.join(f'{r} ({names[r].get("en")})' for r in hits) + '; pass the code')
+
+def strip(d, lang):
+    d = {k: v for k, v in d.items() if k not in ('docs', 'api_notice', 'insight')}
+    g = d.get('guidance')
+    if isinstance(g, dict):
+        loc = g.get(lang) or g.get('en') or g   # with ?lang= the API flattens one language into g itself
+        d['guidance'] = {'state': g.get('state'), **{k: loc.get(k) for k in ('title', 'meaning', 'what_to_do', 'caveats', 'note') if loc.get(k)}}
+    return d
+
+def call(name, a, ctx):
+    api, names = ctx['api'], ctx['names']
+    lang = 'ru' if str(a.get('lang', '')).lower() == 'ru' else 'en'
+    def get(path, q=None):
+        r = api(path, q or {})
+        if isinstance(r, tuple): raise ToolError(json.dumps(r[1], ensure_ascii=False)[:500])
+        return r
+    if name == 'get_region_alert':
+        r = one_region(a.get('region'), names)
+        d = strip(get('/api/v1/region/' + r, {'lang': [lang]}), lang)
+        d['name'] = names[r].get(lang) or names[r].get('en')
+        return d
+    if name == 'list_active_alerts':
+        d = get('/api/v1/active', {'lang': [lang]})
+        for x in d.get('active', []): x.setdefault('name', (names.get(x['region']) or {}).get(lang))
+        return {k: v for k, v in d.items() if k not in ('docs', 'api_notice')}
+    if name == 'get_alert_history':
+        r = one_region(a.get('region'), names)
+        days = min(max(float(a.get('days') or 7), 0.1), 62)
+        d = get('/api/v1/history', {'region': [r], 'days': [str(days)]})
+        iv = (d.get('regions') or {}).get(r, [])
+        return {'region': r, 'name_en': names[r].get('en'), 'name_ru': names[r].get('ru'), 'from': d.get('from'), 'to': d.get('to'),
+                'alerts': len(iv), 'hours': round(sum(c.get('minutes_in_range', 0) for c in iv) / 60, 2),
+                'intervals': iv[-200:], 'precision': d.get('precision'), **{k: d[k] for k in ('data_since', 'partial_range', 'clamped') if k in d}}
+    if name == 'rank_regions_by_alert_hours':
+        days = min(max(float(a.get('days') or 7), 0.1), 62); top = min(max(int(a.get('top') or 20), 1), 100)
+        d = get('/api/v1/stats', {'days': [str(days)]})
+        return {'from': d.get('from'), 'to': d.get('to'), 'note': d.get('note'), 'regions': d.get('regions', [])[:top]}
+    if name == 'find_region':
+        hits = find(a.get('query'), names, 8)
+        return {'matches': [{'code': r, 'iso_3166_2': {'RU-MOS': 'RU-MOW', 'RU-MOW': 'RU-MOS'}.get(r, r),
+                             'name_en': names[r].get('en'), 'name_ru': names[r].get('ru')} for r in hits]}
+    if name == 'get_service_status':
+        d = get('/api/v1/status')
+        return {k: d.get(k) for k in ('updated', 'ok', 'age_seconds', 'refresh_seconds', 'regions_active', 'history_from')}
+    raise KeyError(name)
+
+def rpc_error(id_, code, msg): return {'jsonrpc': '2.0', 'id': id_, 'error': {'code': code, 'message': msg}}
+
+def one(msg, ctx):
+    """-> response dict, or None for a notification/response."""
+    if not isinstance(msg, dict) or msg.get('jsonrpc') != '2.0': return rpc_error(None, -32600, 'invalid request')
+    if 'method' not in msg: return None              # a response from the client: nothing to do
+    m, id_, p = msg['method'], msg.get('id'), msg.get('params') or {}
+    if 'id' not in msg: return None                   # notification (notifications/initialized etc.)
+    if m == 'initialize':
+        want = str(p.get('protocolVersion') or '')
+        return {'jsonrpc': '2.0', 'id': id_, 'result': {'protocolVersion': want if want in PROTOCOLS else PROTOCOLS[0],
+                'capabilities': {'tools': {'listChanged': False}}, 'serverInfo': SERVER, 'instructions': INSTRUCTIONS}}
+    if m == 'ping': return {'jsonrpc': '2.0', 'id': id_, 'result': {}}
+    if m == 'tools/list': return {'jsonrpc': '2.0', 'id': id_, 'result': {'tools': TOOLS}}
+    if m == 'tools/call':
+        name, a = p.get('name'), p.get('arguments') or {}
+        if name not in {t['name'] for t in TOOLS}: return rpc_error(id_, -32602, f'unknown tool: {name}')
+        if not isinstance(a, dict): return rpc_error(id_, -32602, 'arguments must be an object')
+        try:
+            out = call(name, a, ctx); out = {**out, 'caveat': CAVEAT}
+            return {'jsonrpc': '2.0', 'id': id_, 'result': {'content': [{'type': 'text', 'text': json.dumps(out, ensure_ascii=False)}],
+                    'structuredContent': out, 'isError': False}}
+        except (ToolError, ValueError, TypeError) as e:
+            return {'jsonrpc': '2.0', 'id': id_, 'result': {'content': [{'type': 'text', 'text': str(e)}], 'isError': True}}
+    if m in ('resources/list', 'prompts/list'): return {'jsonrpc': '2.0', 'id': id_, 'result': {m.split('/')[0]: []}}
+    return rpc_error(id_, -32601, f'method not found: {m}')
+
+def handle(body, ctx):
+    """-> (http_code, obj or None). None = 202 Accepted, no body."""
+    try: msg = json.loads(body.decode('utf-8'))
+    except (ValueError, UnicodeDecodeError): return 400, rpc_error(None, -32700, 'parse error')
+    if isinstance(msg, list):                          # batches (2025-03-26) still answered
+        out = [r for r in (one(x, ctx) for x in msg[:20]) if r is not None]
+        return (200, out) if out else (202, None)
+    r = one(msg, ctx)
+    return (200, r) if r is not None else (202, None)
