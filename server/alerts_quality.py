@@ -37,7 +37,7 @@ def build(store, days=7, now_utc=None, arch=ARCH):
     R = {}
     def reg(r): return R.setdefault(r, {'alert_min': 0.0, 'official_min': 0.0, 'relay_min': 0.0, 'mixed_min': 0.0,
                                          'stale_min': 0.0, 'dark_min': 0.0, 'dark_alert_min': 0.0, 'gap_ends': 0, 'retracted_min': 0.0,
-                                         'onsets': 0, 'all_clear': 0, 'dropped': 0, 'ended_stale': 0, 'retractions': 0,
+                                         'onsets': 0, 'all_clear': 0, 'dropped': 0, 'ended_stale': 0, 'stale_dropped': 0, 'retractions': 0,
                                          '_lag_on': [], '_lag_off': []})
     # 1. hours and who decided them
     for r, L in ints.items():
@@ -82,7 +82,9 @@ def build(store, days=7, now_utc=None, arch=ARCH):
                     x['all_clear'] += 1
                     if c.get('cleared_at'): x['_lag_off'].append((at - _p(c['cleared_at'])).total_seconds() / 60)
                 elif c.get('ended') == 'dropped': x['dropped'] += 1
-                if c.get('was_stale'): x['ended_stale'] += 1
+                if c.get('was_stale'):
+                    x['ended_stale'] += 1
+                    if c.get('ended') == 'dropped': x['stale_dropped'] += 1
     except OSError: pass
     out = []
     for r, x in R.items():
@@ -96,13 +98,17 @@ def build(store, days=7, now_utc=None, arch=ARCH):
                'source_dark_hours': _h(x['dark_min']), 'snapshot_gap_ends': x['gap_ends'],
                'retracted_hours': _h(x['retracted_min']), 'retractions': x['retractions'],
                'onsets': x['onsets'], 'ended_all_clear': x['all_clear'], 'ended_dropped': x['dropped'],
-               'ended_while_stale': x['ended_stale'],
+               'ended_while_stale': x['ended_stale'], 'ended_while_stale_dropped': x['stale_dropped'],
                'all_clear_share': round(x['all_clear'] / ends, 2) if ends else None,
                'collector_lag_min_median': _med(x['_lag_on']), 'clear_lag_min_median': _med(x['_lag_off'])}
         fl = []
         if am >= 1 and x['official_min'] == 0: fl.append('relay_only')
         if row['stale_share'] is not None and row['stale_share'] >= 0.2: fl.append('stale_heavy')
         if ends >= 3 and x['dropped'] > x['all_clear']: fl.append('ends_without_all_clear')
+        # 13.12 (#982): stale_heavy fired for 31 of 57 regions, and 75 of 100 alerts that ended while hatched stale ended with
+        # an explicit all-clear (official 37/50, relay 38/50): mostly a live alert nobody repeated. This flag marks where
+        # silence did hide an ended alert: >=2 stale ends that simply disappeared, at least as many as stale all-clears.
+        if x['stale_dropped'] >= 2 and 2 * x['stale_dropped'] >= x['ended_stale']: fl.append('stale_then_dropped')
         if x['dark_min'] >= 360: fl.append('official_channel_dark')
         if x['retracted_min'] > 0: fl.append('had_retraction')
         row['flags'] = fl
@@ -119,7 +125,7 @@ def build(store, days=7, now_utc=None, arch=ARCH):
                     'stale_share': round(sum(z['stale_hours'] for z in out) / tot, 2),
                     'regions_relay_only': [z['region'] for z in out if 'relay_only' in z['flags']],
                     'regions_flagged': {f: [z['region'] for z in out if f in z['flags']] for f in
-                                        ('stale_heavy', 'ends_without_all_clear', 'official_channel_dark', 'had_retraction')}},
+                                        ('stale_heavy', 'stale_then_dropped', 'ends_without_all_clear', 'official_channel_dark', 'had_retraction')}},
         'fields': {
             'official_hours / relay_hours / switch_hours': 'alert hours decided by the region\'s official channel rule, by news relays, or by an interval that spanned the switch date (official_since, +-15 min)',
             'note on official_hours': 'the rule date says official, but hours when that channel could not be read (source_dark_hours while on) are counted as relay_hours',
@@ -130,7 +136,8 @@ def build(store, days=7, now_utc=None, arch=ARCH):
             'ended_all_clear / ended_dropped': 'from the change archive: ended by an all-clear word, or the alert simply disappeared from the source',
             'collector_lag_min_median': 'median minutes from the official post time (posted_at) to the moment this API recorded the onset',
             'clear_lag_min_median': 'median minutes from the stated all-clear time to the moment this API recorded it',
-            'flags': 'relay_only, stale_heavy (stale_share>=0.2), ends_without_all_clear (>=3 ends, more dropped than all-clear), official_channel_dark (>=6 h), had_retraction'},
+            'ended_while_stale_dropped': 'of ended_while_stale, how many simply disappeared (no all-clear): the case where shown-but-stale really meant over',
+            'flags': 'relay_only, stale_heavy (stale_share>=0.2; common: most stale alerts end with a real all-clear), stale_then_dropped (>=2 alerts that ended while stale had no all-clear, and they are at least half of the stale ends), ends_without_all_clear (>=3 ends, more dropped than all-clear), official_channel_dark (>=6 h), had_retraction'},
         'not_measured': 'missed alerts (an official alert we never showed) need an independent ground truth per region; '
                         'we have one only for regions with an official channel, and there the official channel is the decider, so it cannot grade itself',
         'regions': out}
