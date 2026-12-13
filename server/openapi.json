@@ -113,11 +113,25 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "wait",
+      "in": "query",
+      "required": false,
+      "description": "long poll, 1-50 s: with If-None-Match set to your current ETag, hold the request until the answer changes or the time runs out (then 304)",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 50
+      }
      }
     ],
     "responses": {
      "200": {
       "description": "JSON"
+     },
+     "304": {
+      "description": "Not modified (If-None-Match; with wait: nothing changed within wait seconds)"
      }
     }
    }
@@ -151,11 +165,25 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "wait",
+      "in": "query",
+      "required": false,
+      "description": "long poll, 1-50 s: with If-None-Match set to your current ETag, hold the request until the answer changes or the time runs out (then 304)",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 50
+      }
      }
     ],
     "responses": {
      "200": {
       "description": "JSON"
+     },
+     "304": {
+      "description": "Not modified (If-None-Match; with wait: nothing changed within wait seconds)"
      }
     }
    }

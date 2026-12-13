@@ -18,7 +18,8 @@ Endpoints (all GET, JSON, CORS *, ETag/304):
   /api/v1/regions[?lang=ru|en]    every region code with names and its state now
   /api/v1/active[?region=..]      just the regions under alert now (small answer for bots)
   /api/v1/region/<CODE>[,<CODE>]  one region (or up to 20, comma-joined, with a combined state): state now, hours 24 h / 7 d, last intervals
-  /api/v1/history?region=..&days=7|from=..&to=..   alert intervals from 5-minute snapshots (+-5 min)
+  /api/v1/history?region=..&days=7|from=..&to=..   alert intervals from 5-minute snapshots (+-5 min), plus `coverage`:
+                                  snapshot gaps and per-region official-source dark minutes (how far a quiet stretch holds)
   /api/v1/stats?days=7            hours under alert and alerts started, per region
   /api/v1/changes?since=ISO       region-level state changes seen live (last 48 h)
   /api/v1/stream[?region=..]      Server-Sent Events: "state" on connect, "change" on every region change
@@ -77,10 +78,10 @@ def changelog():
 PROBE_F = os.environ.get('ALERTS_PROBE_FILE', './state/probe.jsonl')   # tools/api_live.py: [epoch, ok, ms] every 30 s via Cloudflare to /v1/status
 _UPH = {'t': 0.0, 'days': [], 'sum': {}}
 
-def uptime_history():
+def uptime_history(max_age=300):
     """Per UTC day: uptime seen from outside (the 30-second probe through Cloudflare, since 1 Dec 2026) and data
     freshness (how many of the expected 5-minute snapshots were written, longest hole). Recomputed at most every 5 min."""
-    if time.time() - _UPH['t'] < 300: return _UPH
+    if time.time() - _UPH['t'] < max_age: return _UPH
     pr = []
     try:
         for ln in open(PROBE_F):
@@ -128,12 +129,12 @@ def status_extra(q):
     return out
 
 _END = {'at': None, 'v': None}
-def endings_7d():
+def endings_7d(max_age=600):
     """#1012 (10.12): of alert intervals that closed in the last 7 days, how many ended with a published all-clear and how
     many dropped (left the map with no all-clear: stale or expired, true end unknown). Recomputed at most every 10 min,
     since /v1/status is polled every 30 s. unlabelled = closed but no matching change record (gap), counted apart."""
     t = now()
-    if _END['at'] and (t - _END['at']).total_seconds() < 600: return _END['v']
+    if _END['at'] and (t - _END['at']).total_seconds() < max_age: return _END['v']
     try:
         ints = S.intervals(t - dt.timedelta(days=7), t)
         n = {'all_clear': 0, 'dropped': 0, 'unlabelled': 0}
@@ -690,6 +691,44 @@ def region_state(r, j):
     if m: st['missile_declared_at'] = m
     return st
 
+def history_coverage(t0, t1, regions):
+    """#1052 (12.12, a client's 'coverage check' asked history for 3 regions): how far a quiet stretch in /v1/history can
+    be trusted. Global: our 5-minute snapshots in the range against expected, and gaps > 15 min (where no interval can be
+    seen). Per region: whether an official channel decides it (since when) and the minutes its deciding official channel
+    was dark (unparsed/unreachable) in our snapshots, so silence there may mean "source silent", not "no alert"."""
+    with S.lock: rows = S.snaps; dark = S.snap_dark; o_since = S.o_since
+    ts = [t for t, _ in rows]
+    i0, i1 = bisect.bisect_left(ts, t0), bisect.bisect_right(ts, t1)
+    st = ts[i0:i1]; span = (t1 - t0).total_seconds(); exp = max(1, int(span // 300))
+    edges = [t0] + st + [t1]; gaps = []
+    for a, b in zip(edges, edges[1:]):
+        g = (b - a).total_seconds()
+        if g > 900: gaps.append((g, a, b))
+    out = {'snapshots': len(st), 'snapshots_expected': exp, 'snapshot_coverage': round(min(1.0, len(st) / exp), 3),
+           'gaps_over_15min': len(gaps), 'gap_minutes': round(sum(g for g, _, _ in gaps) / 60),
+           'longest_gaps': [{'from': iso(a), 'to': iso(b), 'minutes': round(g / 60)} for g, a, b in sorted(gaps, key=lambda x: -x[0])[:5]],
+           'dark_tracked_since': iso(o_since) if o_since else None}
+    sw = {}
+    try:
+        for line in open(os.path.join(LIVE, 'official_since.tsv')):
+            x = line.rstrip('\n').split('\t')
+            if len(x) >= 2 and x[0] != 'region':
+                try: sw.setdefault(x[0], []).append(parse_t(x[1]))
+                except ValueError: pass
+    except OSError: pass
+    per = {}
+    for r in sorted(regions):
+        d = sum(1 for t in st if r in dark.get(t, ()))
+        first = min(sw[r]) if r in sw else None
+        per[r] = {'decided_by_now': 'official' if first and first <= t1 else 'relay',
+                  'official_since': iso(first) if first else None,
+                  'official_dark_minutes': d * 5 if first else None}
+    out['regions'] = per
+    out['note'] = ('no interval can be seen inside a gap; official_dark_minutes = 5-minute snapshots in which the region\'s '
+                   'deciding official channel was unparsed or unreachable (tracked since dark_tracked_since), so a quiet '
+                   'stretch there is "source silent", not "no alert"; null = the region is relay-decided')
+    return out
+
 def hours(ints, r):
     return round(sum(c['minutes_in_range'] for c in ints.get(r, [])) / 60, 2)
 
@@ -1215,7 +1254,8 @@ def api(path, q):
         ints = S.intervals(t0, t1, want or None)
         if path == '/api/v1/history':
             return {**meta, 'from': iso(t0), 'to': iso(t1), **rng, 'precision': 'intervals come from 5-minute snapshots: +-5 min; end_unknown = our snapshots stopped, not an all-clear; end null = still on; ended = all_clear (an all-clear was published) or dropped (left the map with no all-clear: stale or expired, so the true end is unknown), null before 2026-12-01 or when unmatched; decided_by = relay (news-relay channels) or official (the regional official channel rule, in force since official_since, +-15 min); relay_then_official = the switch fell inside the interval; official_kinds = the official rule covers only these kinds, relays decide the rest; rule_changes = the official rule widened or changed inside the interval (at, kinds)',
-                    'regions': {r: ints.get(r, []) for r in sorted(want)}}
+                    'regions': {r: ints.get(r, []) for r in sorted(want)},
+                    'coverage': history_coverage(t0, t1, want)}
         rows = [{'region': r, 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'),
                  'hours': hours(ints, r), 'alerts': len(ints[r]),
                  'hours_missile': round(sum(c['missile_minutes_in_range'] for c in ints[r]) / 60, 2),
@@ -1385,12 +1425,13 @@ def openapi():
     P = lambda n, d, req=False: {'name': n, 'in': 'query', 'required': req, 'description': d, 'schema': {'type': 'string'}}
     reg = P('region', 'region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)')
     ok = {'200': {'description': 'JSON'}}
+    WAIT = {'name': 'wait', 'in': 'query', 'required': False, 'description': 'long poll, 1-50 s: with If-None-Match set to your current ETag, hold the request until the answer changes or the time runs out (then 304)', 'schema': {'type': 'integer', 'minimum': 1, 'maximum': 50}}
     paths = {
         '/api/alerts/': {'get': {'summary': 'Full live feed (schema 2)', 'parameters': [reg, P('series', '0 drops the 10-minute series')], 'responses': ok}},
         '/api/v1/status': {'get': {'summary': 'Freshness of the data', 'responses': ok}},
         '/api/v1/regions': {'get': {'summary': 'All region codes with names and state now', 'parameters': [P('lang', 'ru or en')], 'responses': ok}},
-        '/api/v1/active': {'get': {'summary': 'Regions under a declared alert now', 'parameters': [reg, P('lang', 'ru or en'), P('guidance', '1 adds a guidance object per region (see /api/v1/guidance)')], 'responses': ok}},
-        '/api/v1/region/{code}': {'get': {'summary': 'One region, or up to 20 comma-joined codes (combined state + regions[]): state, hours 24 h / 7 d, recent intervals, guidance (meaning, what to do, caveats; lang=ru|en for one language)', 'parameters': [{'name': 'code', 'in': 'path', 'required': True, 'schema': {'type': 'string'}}, P('lang', 'ru or en: names and guidance in one language'), P('codes', 'iso: read the codes as true ISO 3166-2 (RU-MOW = Moscow city); default is this API''s own codes, where RU-MOS is the city')], 'responses': ok}},
+        '/api/v1/active': {'get': {'summary': 'Regions under a declared alert now', 'parameters': [reg, P('lang', 'ru or en'), P('guidance', '1 adds a guidance object per region (see /api/v1/guidance)'), WAIT], 'responses': {**ok, '304': {'description': 'Not modified (If-None-Match; with wait: nothing changed within wait seconds)'}}}},
+        '/api/v1/region/{code}': {'get': {'summary': 'One region, or up to 20 comma-joined codes (combined state + regions[]): state, hours 24 h / 7 d, recent intervals, guidance (meaning, what to do, caveats; lang=ru|en for one language)', 'parameters': [{'name': 'code', 'in': 'path', 'required': True, 'schema': {'type': 'string'}}, P('lang', 'ru or en: names and guidance in one language'), P('codes', 'iso: read the codes as true ISO 3166-2 (RU-MOW = Moscow city); default is this API''s own codes, where RU-MOS is the city'), WAIT], 'responses': {**ok, '304': {'description': 'Not modified (If-None-Match; with wait: nothing changed within wait seconds)'}}}},
         '/api/v1/guidance': {'get': {'summary': 'What each state means, what to do, and every caveat (stale, relay, official lag, provisional...) in EN and RU', 'responses': ok}},
         '/api/v1/history': {'get': {'summary': 'Alert intervals for regions', 'parameters': [P('region', 'region codes', True), P('days', 'look back N days (default 7, max 62; longer ranges are clamped to the newest 62 days with clamped=true)'), P('from', 'ISO time or date'), P('to', 'ISO time or date')], 'responses': ok}},
         '/api/v1/stats': {'get': {'summary': 'Hours under alert per region', 'parameters': [P('days', 'look back N days'), P('from', 'ISO'), P('to', 'ISO'), reg], 'responses': ok}},
@@ -1566,7 +1607,10 @@ def memo(kind, path, q, fn, ttl=30):
         RC[key] = (ver, time.monotonic() + ttl, out)
     return out
 
+WAIT_LOCK = threading.Lock(); MAX_WAITERS = 200   # long-poll holders (13.12)
+
 class Handler(BaseHTTPRequestHandler):
+    waiters = 0
     server_version = 'errata-alerts'; sys_version = ''
     protocol_version = 'HTTP/1.1'    # 01.12: a reverse proxy keeps upstream connections open (keepalive); every reply has a length
     timeout = 75
@@ -1656,7 +1700,17 @@ class Handler(BaseHTTPRequestHandler):
         try: n = int(self.headers.get('Content-Length') or 0)
         except ValueError: return self.send(400, {'error': 'bad Content-Length'})
         if n <= 0 or n > 65536: return self.send(413 if n > 65536 else 400, {'error': 'JSON-RPC body of at most 64 KB required'})
-        code, obj = alerts_mcp.handle(self.rfile.read(n), {'api': api, 'names': S.names})
+        body = self.rfile.read(n)
+        code, obj = alerts_mcp.handle(body, {'api': api, 'names': S.names})
+        try:   # 12.12: which MCP methods/tools are used (no IP, UA cut to 60 chars) -> metrics/mcp_calls.jsonl
+            m = json.loads(body.decode('utf-8')); m = m if isinstance(m, list) else [m]
+            with open(os.path.join(STATE, 'mcp_calls.jsonl'), 'a') as f:
+                for x in m[:20]:
+                    if isinstance(x, dict) and x.get('method'):
+                        f.write(json.dumps({'ts': int(time.time()), 'method': str(x['method'])[:40],
+                                            'tool': str((x.get('params') or {}).get('name') or '')[:40] if x['method'] == 'tools/call' else '',
+                                            'ua': (self.headers.get('User-Agent') or '')[:60]}) + '\n')
+        except Exception: pass
         if obj is None:
             self.send_response(202); self.send_header('Access-Control-Allow-Origin', '*'); self.send_header('Content-Length', '0'); self.end_headers(); return
         self.send(code, obj, cache=0)
@@ -1688,6 +1742,25 @@ class Handler(BaseHTTPRequestHandler):
                 if not head: self.wfile.write(body)
                 return
             code, body, tag, cache = cached(path, q)
+            # 13.12 long poll: ?wait=N (1-50 s) with If-None-Match on /active and /region/CODE holds the request until
+            # the answer changes (next data rebuild) or N seconds pass (then 304). For clients that cannot hold /stream
+            # (ESP32, Apps Script, Home Assistant rest): a change arrives when it is built, not at the next poll.
+            w = parse_qs(u.query[:4096]).get('wait', [''])[0].strip()
+            inm = [x.strip().removeprefix('W/') for x in (self.headers.get('If-None-Match') or '').split(',')]
+            if (w.isdigit() and code == 200 and tag in inm and not head
+                    and (path == '/api/v1/active' or path.startswith('/api/v1/region/'))):
+                with WAIT_LOCK:
+                    ok = Handler.waiters < MAX_WAITERS
+                    if ok: Handler.waiters += 1
+                if ok:
+                    try:
+                        t_end = time.monotonic() + min(50, max(1, int(w)))
+                        while time.monotonic() < t_end:
+                            time.sleep(min(2, max(0.05, t_end - time.monotonic())))
+                            code, body, tag, cache = cached(path, q)
+                            if tag not in inm: break
+                    finally:
+                        with WAIT_LOCK: Handler.waiters -= 1
             self.send(code, None, cache, pre=(body, tag))
         except BrokenPipeError: pass
         except Exception as e:
@@ -1754,6 +1827,8 @@ def poller():
             ver = (S.live_m, tuple(sorted(S.snap_m.items())), S.seq, getattr(S, 'kb_m', None), getattr(S, 'net_m', None), getattr(S, 'conn_m', None))
             for d in (1, 7, 28): S.windows(d, fresh=True)   # 11.12: fill the minute's shared windows here, so no request pays for them
             insights_now(refresh_age=480)   # 11.12: rebuilt here before any request finds it older than 10 min
+            uptime_history(max_age=240)   # 11.12 21:58: the 330 s slow-probe cadence = this 5-min reread of api_probe.jsonl inline
+            endings_7d(max_age=480)   # 11.12 21:55: same for /v1/status endings_7d (~200 ms inline, hit 20 outside calls a day)
             if time.time() - _ANO['t'] >= 60: anomalies_now(max_age=0)
             if ver != seen_ver: seen_ver = ver; warm_cache()
         except Exception as e: print(iso(now()), 'poll error', type(e).__name__, str(e)[:200], flush=True)
