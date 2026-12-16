@@ -166,7 +166,14 @@ def build(store, now_utc=None):
 
     order = {'high': 0, 'medium': 1, 'low': 2}
     flags.sort(key=lambda f: (order[f['severity']], f['kind'], f.get('region') or ''))
-    for f in flags: f['key'] = f['kind'] + ':' + (f.get('region') or 'national') + ':' + (f.get('since') or f.get('dark_since') or f.get('last_update') or '')
+    # 14.12 (synthesis: matched controls, from the star screen): a region's flag means less when many regions carry the
+    # same flag at once. same_kind_now = other regions flagged with this kind now; a common-mode cue, not a verdict.
+    kinds = {}
+    for f in flags:
+        if f.get('region'): kinds[f['kind']] = kinds.get(f['kind'], 0) + 1
+    for f in flags:
+        if f.get('region'): f['same_kind_now'] = kinds[f['kind']] - 1
+    for f in flags: f['key'] =f['kind'] + ':' + (f.get('region') or 'national') + ':' + (f.get('since') or f.get('dark_since') or f.get('last_update') or '')
     return {'generated_at': _iso(t), 'window_days': DAYS, 'national': nat, 'count': len(flags), 'anomalies': flags}
 
 _open = {}
@@ -203,3 +210,30 @@ def recent(hours=24):
             if d.get('at', '') >= cut: res.append(d)
     except OSError: pass
     return res
+
+
+# 14.12 (#1056): one deterministic EN/RU line summarising the flags returned (after filters). No AI on purpose: each flag
+# already carries its own sentence, and generated prose on a safety-related feed could state a number or a cause that is
+# not in the data. Every number in the line is a count of the flags themselves or the national level.
+_SUM_EN = {'national_load': 'unusual national load', 'onset_wave': 'a wave of new alerts', 'long_alert': 'long alert',
+           'odd_hour': 'alert at an unusual hour', 'flicker': 'flickering state', 'stale_alert': 'stale alert (state unknown)',
+           'source_dark': 'official channel unreadable'}
+_SUM_RU = {'national_load': 'необычная общая нагрузка', 'onset_wave': 'волна новых тревог', 'long_alert': 'долгая тревога',
+           'odd_hour': 'тревога в необычный час', 'flicker': 'мигающее состояние', 'stale_alert': 'тревога без обновлений (состояние неизвестно)',
+           'source_dark': 'официальный канал не читается'}
+_LVL_RU = {'highest_28d': 'максимум за 28 дней', 'usual': 'обычная', 'high': 'высокая', 'very_high': 'очень высокая', 'low': 'низкая', 'unknown': 'неизвестна'}
+
+
+def summary(flags, national=None):
+    order = list(_SUM_EN); c = {}
+    for f in flags: c[f['kind']] = c.get(f['kind'], 0) + 1
+    ks = sorted(c, key=lambda k: (order.index(k) if k in order else 99))
+    lvl = (national or {}).get('level'); n = (national or {}).get('regions_under_alert')
+    head_en = f'{n} regions under a declared alert now (national load: {lvl}). ' if n is not None and lvl else ''
+    head_ru = f'Сейчас тревога объявлена в регионах: {n} (общая нагрузка: {_LVL_RU.get(lvl, lvl)}). ' if n is not None and lvl else ''
+    if not flags:
+        return {'en': head_en + 'No anomalies flagged.', 'ru': head_ru + 'Аномалий нет.', 'counts': {}}
+    en = '; '.join(f"{_SUM_EN.get(k, k)}: {c[k]}" for k in ks); ru = '; '.join(f"{_SUM_RU.get(k, k)}: {c[k]}" for k in ks)
+    return {'en': f'{head_en}{len(flags)} flags: {en}. Stale or unreadable means unknown, not all-clear.',
+            'ru': f'{head_ru}Флагов: {len(flags)}: {ru}. Нет обновлений или канал не читается — значит неизвестно, а не отбой.',
+            'counts': {k: c[k] for k in ks}}

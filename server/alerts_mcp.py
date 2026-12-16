@@ -4,7 +4,18 @@ with the staleness rule spelled out: stale or missing data means UNKNOWN, never 
 
 Wire-up: alerts_api.py calls handle(body_bytes, ctx) on POST /api/v1/mcp; ctx gives api(path, q) and names (S.names).
 No sessions, no server->client requests, no SSE: GET answers 405 as the spec allows."""
-import json, re, difflib
+import json, re, difflib, os, time
+
+# 14.12 (#1060): method log for the weekly MCP-clients count. No IP, no arguments: date, method, client name
+# (initialize) or tool name (tools/call). Never allowed to break a request.
+MLOG = os.path.expanduser('~/work/data/mcp_methods.jsonl')
+def _mlog(m, p):
+    try:
+        who = (p.get('clientInfo') or {}).get('name') if m == 'initialize' else p.get('name') if m == 'tools/call' else None
+        with open(MLOG, 'a') as f:
+            f.write(json.dumps({'t': time.strftime('%Y-%m-%dT%H:%MZ', time.gmtime()), 'm': str(m)[:40],
+                                'w': str(who)[:60] if who is not None else None}) + '\n')
+    except Exception: pass
 
 PROTOCOLS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
 SERVER = {'name': 'errata-russia-air-alerts', 'title': 'Russia air-raid alerts (errata)', 'version': '1.0.0',
@@ -49,6 +60,15 @@ TOOLS = [
                     "region's own, alerts at an unusual hour, flickering on/off, stale alerts and unreadable official channels. "
                     'Each flag has the value, the norm and a sentence in EN/RU. Optional region filter. Says the record is unusual, never why.',
      'inputSchema': {'type': 'object', 'properties': {'region': {'type': 'string', 'description': 'optional: region code or name'}, 'lang': LANG}},
+     'annotations': {'readOnlyHint': True, 'openWorldHint': False}},
+    {'name': 'get_alert_at_location', 'title': 'Alert state at a point (lat/lon)',
+     'description': 'Which region a point lies in (WGS84 decimal degrees) and its alert state now: region code and names, state, '
+                    'since, and near_border (regions whose outline is within 3 km, since outlines are simplified to ~0.5 km; near a '
+                    'border check those too). A point just off the coast (<=2 km) gets the nearest region with match=nearest_outline; '
+                    'a point farther from every region is an error listing the nearest ones.',
+     'inputSchema': {'type': 'object', 'properties': {'lat': {'type': 'number', 'minimum': -90, 'maximum': 90, 'description': 'latitude, e.g. 55.7558'},
+                                                      'lon': {'type': 'number', 'minimum': -180, 'maximum': 180, 'description': 'longitude, e.g. 37.6173'},
+                                                      'lang': LANG}, 'required': ['lat', 'lon']},
      'annotations': {'readOnlyHint': True, 'openWorldHint': False}},
     {'name': 'get_service_status', 'title': 'Is the data fresh?',
      'description': 'Health of the alert feed: age of the last update in seconds, ok flag, number of active regions. Check it before '
@@ -136,6 +156,16 @@ def call(name, a, ctx):
         if a.get('region'): q['region'] = [one_region(a.get('region'), names)]
         d = get('/api/v1/anomalies', q)
         return {k: v for k, v in d.items() if k not in ('docs', 'api_notice')}
+    if name == 'get_alert_at_location':   # 16.12 (#1114): same code path as /v1/locate
+        try: lat, lon = float(a.get('lat')), float(a.get('lon'))
+        except (TypeError, ValueError): raise ToolError('give lat and lon as decimal degrees (WGS84), e.g. lat=55.7558, lon=37.6173')
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180): raise ToolError('lat must be in -90..90 and lon in -180..180')
+        r = api('/api/v1/locate', {'lat': [repr(lat)], 'lon': [repr(lon)], 'lang': [lang]})
+        if isinstance(r, tuple):
+            e = r[1] if isinstance(r[1], dict) else {}
+            near = '; '.join(f"{x.get('region')} {x.get('name_' + lang) or x.get('name_en')} {x.get('distance_km')} km ({x.get('state')})" for x in e.get('nearest', []))
+            raise ToolError(f"no region of this API at {lat}, {lon} (outside Russia's regions covered here, or at sea)" + (f'; nearest: {near}' if near else ''))
+        return {k: v for k, v in r.items() if k not in ('docs', 'api_notice', 'insight')}
     if name == 'get_service_status':
         d = get('/api/v1/status')
         return {k: d.get(k) for k in ('updated', 'ok', 'age_seconds', 'refresh_seconds', 'regions_active', 'history_from')}
@@ -149,6 +179,7 @@ def one(msg, ctx):
     if 'method' not in msg: return None              # a response from the client: nothing to do
     m, id_, p = msg['method'], msg.get('id'), msg.get('params') or {}
     if 'id' not in msg: return None                   # notification (notifications/initialized etc.)
+    if isinstance(p, dict): _mlog(m, p)
     if m == 'initialize':
         want = str(p.get('protocolVersion') or '')
         return {'jsonrpc': '2.0', 'id': id_, 'result': {'protocolVersion': want if want in PROTOCOLS else PROTOCOLS[0],

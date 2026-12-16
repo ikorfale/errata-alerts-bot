@@ -42,14 +42,15 @@ def _own(ref):
 
 class Uniq:
     def __init__(self):
-        from api_stats import client   # same product classification as the daily log stats
-        self.client = client
+        from api_stats import client, GENERIC   # same product classification as the daily log stats
+        import namegen
+        self.client = client; self.generic = GENERIC; self.nickname = namegen.from_hash
         self.salt = _salt(); self.lock = threading.Lock(); self.last = 0
         os.makedirs(DIR, exist_ok=True)
         self._load(dt.datetime.now(dt.timezone.utc).date().isoformat())
 
     def _load(self, day):
-        self.day = day; self.all = set(); self.by = collections.defaultdict(set); self.kind = collections.defaultdict(set)
+        self.day = day; self.all = set(); self.by = collections.defaultdict(set); self.kind = collections.defaultdict(set); self.nicks = {}
         f = f'{DIR}/{day}.json'
         if os.path.exists(f):
             try:
@@ -57,29 +58,40 @@ class Uniq:
                 self.all = set(d['hashes'])
                 for k, v in d.get('by_program', {}).items(): self.by[k] = set(v)
                 for k, v in d.get('by_kind', {}).items(): self.kind[k] = set(v)
+                self.nicks = dict(d.get('nicknames', {}))
             except Exception: pass
 
-    def hit(self, ip, ua, ref=''):
+    def hit(self, ip, ua, ref='', path=''):
+        """Counts the client; returns (name, generated) for the X-Client-Name header, or None.
+        13.12: a program that sends only a library default User-Agent and no ?app= gets a generated nickname
+        from its keyed hash (namegen), the same every day, unrelated to its address. Kept here and in the day file only."""
         k = _key(ip or '')
-        if not k: return
-        name, kind = self.client(ua)
-        if kind in ('mine', 'mine?'): return
+        if not k: return None
+        name, kind = self.client(ua, path)
+        if kind in ('mine', 'mine?'): return None
         # 07.12 ("254 clients, too many"): 143 of 259 were browsers, almost all people looking at my own alert
         # map, whose page polls /api/. They are map viewers, not API clients: kind 'site', kept out of the headline.
         if kind == 'browser' and _own(ref): kind = 'site'
         if name in POOLED: k = 'pool:' + name   # 06.12: one Apps Script polling once a minute came from 25 Google addresses
         h = hmac.new(self.salt, k.encode(), hashlib.sha256).hexdigest()[:16]
+        anon = kind == 'none' or (kind == 'program' and bool(self.generic.match(name)))
+        nick = self.nickname(h) if anon else None
         day = dt.datetime.now(dt.timezone.utc).date().isoformat()
         with self.lock:
             if day != self.day: self._flush(); self._load(day)
             self.all.add(h); self.kind[kind].add(h)
             if kind == 'program': self.by[name].add(h)
+            if nick: self.nicks[nick] = name
             if time.time() - self.last > 60: self._flush()
+        if nick: return (nick, True)
+        if kind == 'program': return (name.removeprefix('app:'), False)
+        return None
 
     def _flush(self):
         self.last = time.time()
         d = {'day': self.day, 'clients': len(self.all), 'hashes': sorted(self.all),
-             'by_kind': {k: sorted(v) for k, v in self.kind.items()}, 'by_program': {k: sorted(v) for k, v in self.by.items()}}
+             'by_kind': {k: sorted(v) for k, v in self.kind.items()}, 'by_program': {k: sorted(v) for k, v in self.by.items()},
+             'nicknames': self.nicks}
         tmp = f'{DIR}/.{self.day}.tmp'
         with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as fh: json.dump(d, fh, separators=(',', ':')); os.replace(tmp, f'{DIR}/{self.day}.json')
         cut = (dt.date.fromisoformat(self.day) - dt.timedelta(days=KEEP_DAYS)).isoformat()
@@ -102,6 +114,8 @@ def summary(day):
     out = {'clients': len(cur - crawl), 'site_viewers': len(site), 'clients_with_crawlers': len(cur), 'new': len((cur - crawl) - prev), 'returning': len((cur - crawl) & prev), 'lookback_days': have,
            'by_kind': {k: len(v) for k, v in d.get('by_kind', {}).items()},
            'by_program': dict(sorted(((k, len(v)) for k, v in d.get('by_program', {}).items()), key=lambda x: -x[1])),
+           'nicknamed': len(d.get('nicknames', {})),   # 13.12: library-default clients given a generated name
+           'nicknamed_by_library': dict(collections.Counter(d.get('nicknames', {}).values()).most_common()),
            'partial_start': day == START}
     return out
 

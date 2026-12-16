@@ -17,6 +17,7 @@ Endpoints (all GET, JSON, CORS *, ETag/304):
   /api/v1/status[?days=N]         freshness, limits, uptime 24 h/7 d; days=1-30 adds per-day uptime and snapshot coverage
   /api/v1/regions[?lang=ru|en]    every region code with names and its state now
   /api/v1/active[?region=..]      just the regions under alert now (small answer for bots)
+  /api/v1/locate?lat=&lon=        the region a point lies in (coordinates -> code + state, near_border)
   /api/v1/region/<CODE>[,<CODE>]  one region (or up to 20, comma-joined, with a combined state): state now, hours 24 h / 7 d, last intervals
   /api/v1/history?region=..&days=7|from=..&to=..   alert intervals from 5-minute snapshots (+-5 min), plus `coverage`:
                                   snapshot gaps and per-region official-source dark minutes (how far a quiet stretch holds)
@@ -55,6 +56,7 @@ import conn_stats        # 04.12 #928: /v1/connectivity/stats, replay of the liv
 import alerts_asof       # 04.12 #956: /v1/asof (as shown at T) and /v1/rules (rule versions with effective times)
 import alerts_anomalies  # 11.12: live anomaly detectors, /v1/anomalies
 import alerts_mcp        # 11.12: MCP server at /mcp (Streamable HTTP, stateless)
+import alerts_locate     # 16.12: /v1/locate, point -> region
 import api_uniq          # 06.12: distinct anonymous clients per day (keyed hash of CF-Connecting-IP, never the address)
 
 LIVE = os.environ.get('ALERTS_DATA_DIR', './data')
@@ -181,6 +183,12 @@ def page_changes(ch, has_since, cap=500):
     k = cap
     while k < len(ch) and ch[k].get('at') == ch[k - 1].get('at'): k += 1
     return ch[:k], True, ch[k - 1].get('at')
+def alert_id(region, at):
+    """#1053 (14.12): one id per alert, the same on its onset, its kind changes, its all-clear and its /v1/history
+    interval: region + the time the onset was first seen (the onset record's 'at'), e.g. RU-BEL:20261214T091203Z.
+    Derived, not stored state, so a restart or a replay of the archive gives the same id."""
+    return '%s:%s' % (region, re.sub(r'[^0-9TZ]', '', at or ''))
+
 def order_key(c):
     """Total order of change records: (at, n). n is the persisted log sequence; a record without one sorts first."""
     return (c.get('at', ''), c.get('n') if isinstance(c.get('n'), int) else -1)
@@ -262,6 +270,14 @@ class Store:
         # to rebuild the open flags, never served by /v1/changes, and written back so the next restart has it too.
         self.carry = sorted(carry.values(), key=order_key)
         rows.sort(key=order_key)
+        # #1053: rebuild which alert is open per region from the replay (carry first, then the window), so a kind change
+        # or all-clear after a restart carries the id of the onset it belongs to.
+        self._open_id = {}
+        for c in self.carry + rows:
+            r = c.get('region')
+            if not r or c.get('type'): continue
+            if c.get('from') == 'clear' and c.get('to') not in (None, 'clear'): self._open_id[r] = c.get('alert_id') or alert_id(r, c['at'])
+            elif c.get('to') == 'clear': self._open_id.pop(r, None)
         # log_since: how far back the change log actually reaches, so prev_cold_gap_min null means one thing.
         try: self.log_start = open(CH_F + '.since').read().strip() or None
         except OSError: self.log_start = None
@@ -278,8 +294,10 @@ class Store:
         except OSError: pass
 
     def stamp(self, ev):
+        pt = iso(now())
         for c in ev:
             c['n'] = getattr(self, 'next_n', 1); self.next_n = c['n'] + 1
+            c['processed_at'] = pt   # #1053: when this API wrote the record ('at' = when the collector's file showed it)
 
     def log_since(self):
         return max(self.log_start or '', iso(now() - dt.timedelta(hours=48)))
@@ -373,6 +391,7 @@ class Store:
     def diff(self, old, new, at, cleared=None):
         ev = []
         if not hasattr(self, '_prov'): self._prov = {}   # region -> provisional reason of its live onset
+        if not hasattr(self, '_open_id'): self._open_id = {}   # #1053: region -> alert_id of the alert on now
         for r in sorted(set(old) | set(new)):
             a, b = self.kind(old.get(r)), self.kind(new.get(r))
             if a != b:
@@ -403,10 +422,14 @@ class Store:
                             c['prev_cold_gap_min'] = self.prev_cold_gap(r, st, ev)
                             c['log_since'] = self.log_since()   # 03.12 board #133910: null gap = none since this
                         except (TypeError, ValueError): pass
+                if a == 'clear': self._open_id[r] = c['alert_id'] = alert_id(r, c['at'])
+                elif b == 'clear': c['alert_id'] = self._open_id.pop(r, None)
+                else: c['alert_id'] = self._open_id.get(r)
                 ev.append(c)
             elif b != 'clear' and r in self._prov and ((new.get(r) or {}).get('official') or (new.get(r) or {}).get('source') == 'official'):
                 ev.append({'at': at or iso(now()), 'type': 'provisional_cleared', 'region': r, 'from': a, 'to': b,
-                           'source': 'official', 'reason': 'official_channel', 'was': self._prov.pop(r)})
+                           'source': 'official', 'reason': 'official_channel', 'was': self._prov.pop(r),
+                           'alert_id': self._open_id.get(r)})
         if not ev: return
         self.stamp(ev)
         cut = iso(now() - dt.timedelta(hours=48))
@@ -535,16 +558,29 @@ class Store:
         try: m = os.path.getmtime(CH_ARCH)
         except OSError: m = None
         if not hasattr(self, '_arch_ends') or self._arch_m != m:   # 11.12: with no archive file m is None == the default, and _arch_ends was never set (8 x 500 in the exported server)
-            ends = {}
+            ends, ons = {}, {}
             try:
                 for line in open(CH_ARCH):
                     try:
                         c = json.loads(line)
+                        if c.get('type'): continue
                         if c.get('to') == 'clear' and c.get('ended'): ends.setdefault(c['region'], []).append((parse_t(c['at']), c['ended']))
+                        elif c.get('from') == 'clear' and c.get('to') not in (None, 'clear'):   # #1053
+                            ons.setdefault(c['region'], []).append((parse_t(c['at']), c.get('alert_id') or alert_id(c['region'], c['at'])))
                     except (ValueError, KeyError, TypeError): pass
             except OSError: pass
-            self._arch_ends, self._arch_m = ends, m
-        ends = self._arch_ends
+            self._arch_ends, self._arch_ons, self._arch_m = ends, ons, m
+        ends, ons = self._arch_ends, self._arch_ons
+        # #1053: an interval gets the id of the live onset record seen at most one snapshot step before its first
+        # snapshot (and not after it); null before the archive (01.12), across a gap, or with no such record.
+        for r, L in res.items():
+            for c in L:
+                if c.get('open_start'): c['alert_id'] = None; continue
+                st = parse_t(c['start']); best = None
+                for t, aid in ons.get(r, ()):
+                    d = (st - t).total_seconds()
+                    if -60 <= d <= SNAP_GAP and (best is None or abs(d) < best[0]): best = (abs(d), aid)
+                c['alert_id'] = best[1] if best else None
         for r, L in res.items():
             for c in L:
                 if not c.get('end') or c.get('end_unknown'): c['ended'] = None; continue
@@ -773,8 +809,8 @@ def lang_names(q):
 NET_F = os.path.join(LIVE, 'internet.json'); NET_EV_F = os.path.join(LIVE, 'internet_events.jsonl')
 NET_NOTE = ('Mobile-internet restrictions as announced by official regional channels (governor, regional MChS), region level only. '
             'restricted = an official post says restrictions are in force; possible = an official post warns of possible disruptions. '
-            'Officials rarely announce the end, so an announcement made with an alert ends when that alert ends (ended_by=alert_cleared), '
-            'otherwise after 12 h (expired) or on an official lift post (official_lift). clear means no current official announcement, '
+            'Officials rarely announce the end, so a state ends by the collector\'s rule (ended_by=rule_end), '
+            'after 12 h without a new post (expired) or on an official lift post (official_lift). No cause is given or implied. clear means no current official announcement, '
             'not that mobile internet works: many regions restrict without announcing. Not a measurement of connectivity. '
             'source_status: ok = at least one of the region\'s official sources was read successfully (page fetched, posts parsed) '
             'in the last 30 min; stale/never = none was, so clear there means unknown, not quiet. ok is collector health, not a '
@@ -811,9 +847,13 @@ def net_state(r):
     if sh.get('governor_binding'): src['governor_binding'] = sh['governor_binding']   # 05.12 nadir-codex #135054
     if not cur or cur.get('state') == 'clear':
         out = {'state': 'clear', **src}
-        if cur and cur.get('ended_by'): out.update({'last_ended': cur.get('since'), 'ended_by': cur['ended_by']})
+        if cur and cur.get('ended_by'): out.update({'last_ended': cur.get('since'), 'ended_by': pub_end(cur['ended_by'])})
         return out
-    return {**{k: cur[k] for k in ('state', 'since', 'last', 'source', 'source_url', 'with_alert') if k in cur}, **src}
+    return {**{k: cur[k] for k in ('state', 'since', 'last', 'source', 'source_url') if k in cur}, **src}
+
+def pub_end(x):
+    # 14.12: no cause of a restriction is published; the internal alert-linked rule shows only as rule_end
+    return 'rule_end' if x == 'alert_cleared' else x
 
 def net_intervals(t0, t1, want=None):
     """set/end events -> intervals per region overlapping [t0, t1]; an interval still on has end null."""
@@ -824,9 +864,9 @@ def net_intervals(t0, t1, want=None):
         if e.get('type') == 'set':
             if r in open_ and open_[r]['state'] == e.get('state'): continue
             if r in open_: open_[r]['end'] = e['at']; open_[r]['ended_by'] = 'superseded'; out.setdefault(r, []).append(open_.pop(r))
-            open_[r] = {'start': e['at'], 'end': None, 'state': e.get('state'), 'source_url': e.get('source_url'), 'with_alert': e.get('with_alert')}
+            open_[r] = {'start': e['at'], 'end': None, 'state': e.get('state'), 'source_url': e.get('source_url')}
         elif e.get('type') == 'end' and r in open_:
-            iv = open_.pop(r); iv['end'] = e['at']; iv['ended_by'] = e.get('ended_by'); out.setdefault(r, []).append(iv)
+            iv = open_.pop(r); iv['end'] = e['at']; iv['ended_by'] = pub_end(e.get('ended_by')); out.setdefault(r, []).append(iv)
     for r, iv in open_.items(): out.setdefault(r, []).append(iv)
     a, b = iso(t0), iso(t1)
     res = {}
@@ -1113,6 +1153,8 @@ def anomalies_api(q, meta):
                      'snapshots (the region\'s own, or all regions for national_load and onset_wave). Rebuilt every 60 s. Kinds: national_load, '
                      'onset_wave, long_alert, odd_hour, flicker, stale_alert, source_dark. Region level only; an anomaly says the record is '
                      'unusual, not why. Stale or dark means unknown, never all-clear; sirens and official MChS messages come first.'}
+    sm = alerts_anomalies.summary(fl, o.get('national'))  # 14.12 #1056: deterministic, counts of the flags returned
+    out['summary'] = {'text': sm[L], 'counts': sm['counts']} if L else sm
     try: h = int(q.get('recent', ['0'])[0])
     except ValueError: return 400, {'error': 'recent must be hours 1-72'}
     if h:
@@ -1205,6 +1247,43 @@ def api(path, q):
             if q.get('guidance', [''])[0] == '1': st['guidance'] = alerts_guidance.for_state(st, L)
             act.append(st)
         return {**meta, 'count': len(act), 'active': act}
+    # 16.12: /v1/locate?lat=&lon= -> the region a point lies in, with its state. Home Assistant, ESP32 and phone
+    # shortcuts know coordinates, not ISO codes. Natural Earth outlines simplified to ~0.5 km, so a point near a line
+    # lists the neighbours in near_border; outside every outline (sea, coast) the closest region within 2 km is used
+    # and said so (match=nearest_outline); farther than that is a 404 with the nearest regions.
+    if path == '/api/v1/locate':
+        def num(*keys):
+            for k in keys:
+                v = (q.get(k) or [''])[0].strip().replace(',', '.')
+                if v: return float(v)
+            return None
+        try:
+            ll = (q.get('ll') or [''])[0].split(',') if q.get('ll') else None
+            lat, lon = (float(ll[0]), float(ll[1])) if ll and len(ll) == 2 else (num('lat', 'latitude'), num('lon', 'lng', 'longitude'))
+        except ValueError:
+            lat = lon = None
+        if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180) or lat != lat or lon != lon:
+            return 400, {'error': 'give lat and lon in decimal degrees (WGS84), e.g. /api/v1/locate?lat=55.7558&lon=37.6173', 'also': 'll=55.7558,37.6173'}
+        loc = alerts_locate.locate(lat, lon); code = loc['code']; match = 'inside'; dist = None
+        near = loc['nearest']
+        if not code and near and near[0][1] <= 2.0:
+            code, dist = near[0]; match = 'nearest_outline'; near = near[1:]
+        L = lang_names(q)
+        def brief(r):
+            rs = region_state(r, j)
+            o = {'region': r, 'iso_3166_2': iso_code(r), 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'), 'state': rs.get('state')}
+            if rs.get('since'): o['since'] = rs['since']
+            return o
+        if not code:
+            return 404, {**meta, 'error': 'no region of this API at this point', 'lat': lat, 'lon': lon,
+                         'nearest': [{**brief(c), 'distance_km': k} for c, k in near[:3]], 'regions': '/api/v1/regions'}
+        out = {**meta, **brief(code), 'lat': lat, 'lon': lon, 'match': match}
+        if dist is not None: out['distance_km'] = dist
+        out['near_border'] = [{**brief(c), 'distance_km': k} for c, k in near]
+        out['region_url'] = '/api/v1/region/' + code
+        out['source'] = loc['source'] + '; near_border lists regions whose outline is within 3 km'
+        if L: out['name'] = S.names.get(code, {}).get(L)
+        return out
     if path.startswith('/api/v1/regions/'): path = '/api/v1/region/' + path[len('/api/v1/regions/'):]   # 05.12: plural form was a 404
     if path.startswith('/api/v1/region/'):
         codes = from_iso(q, [c for c in (norm_code(x) for x in unquote(path.rsplit('/', 1)[1]).split(',')) if c])
@@ -1224,8 +1303,12 @@ def api(path, q):
                     'anomalies': [{k: f[k] for k in ('kind', 'severity', 'value', 'norm', L or 'en') if k in f} for f in (_ANO['obj'] or {}).get('anomalies', []) if f.get('region') == r],
                     'context': live_context(ints28.get(r, []), rs, t)}
         prec = 'intervals come from 5-minute snapshots: +-5 min'
-        if len(codes) == 1: return {**meta, **one(codes[0]), 'precision': prec}
-        regs = [one(r) for r in codes]; on = [x['region'] for x in regs if x['state'] != 'clear']
+        # 15.12: ?fields=state,since keeps only those keys (region, state, updated always stay), for widgets and
+        # microcontrollers (ESP32, Scriptable, launcher widgets) that poll every minute and need ~60 bytes, not ~2 KB.
+        fl = {x.strip() for x in ','.join(q.get('fields', [])).split(',') if x.strip()}
+        cut = (lambda d: {k: v for k, v in d.items() if k in fl or k in ('region', 'state', 'updated')}) if fl else (lambda d: d)
+        if len(codes) == 1: return cut({**meta, **one(codes[0]), 'precision': prec})
+        regs = [cut(one(r)) for r in codes]; on = [x['region'] for x in regs if x['state'] != 'clear']
         kinds = {x['state'] for x in regs} - {'clear'}
         agg = 'clear' if not kinds else next(iter(kinds)) if len(kinds) == 1 else 'uav+missile'
         return {**meta, 'state': agg, 'any_active': bool(on), 'active_regions': on, 'count': len(regs), 'regions': regs, 'precision': prec,
@@ -1287,7 +1370,7 @@ def api(path, q):
         return 405, {'error': 'POST only: send a JSON report of what the official channel shows', 'docs': DOCS + '#report'}
     return 404, {'error': 'not found', 'docs': DOCS, **({'did_you_mean': hint} if hint else {}), 'endpoints': ENDPOINTS}
 
-ENDPOINTS = ['/api/v1/status', '/api/v1/regions', '/api/v1/active', '/api/v1/region/{code}', '/api/v1/history?region=CODE',
+ENDPOINTS = ['/api/v1/status', '/api/v1/regions', '/api/v1/active', '/api/v1/region/{code}', '/api/v1/locate?lat=..&lon=..', '/api/v1/history?region=CODE',
              '/api/v1/stats', '/api/v1/changes', '/api/v1/stream', '/api/v1/feed', '/api/v1/simple?region=CODE',
              '/api/v1/stats.csv', '/api/v1/history.csv?region=CODE', '/api/v1/calendar.ics?region=CODE',
              '/api/v1/internet', '/api/v1/internet/history', '/api/v1/internet/stats', '/api/v1/internet/whitelist', '/api/v1/simple?region=CODE&what=internet',
@@ -1425,13 +1508,15 @@ def openapi():
     P = lambda n, d, req=False: {'name': n, 'in': 'query', 'required': req, 'description': d, 'schema': {'type': 'string'}}
     reg = P('region', 'region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)')
     ok = {'200': {'description': 'JSON'}}
+    APP = {'name': 'app', 'in': 'query', 'required': False, 'description': 'optional name of your app (letters, digits, . _ -, up to 40), for clients whose User-Agent is a library default; ignored for caching. Without it such a client gets a generated nickname, returned in X-Client-Name', 'schema': {'type': 'string', 'maxLength': 40}}
     WAIT = {'name': 'wait', 'in': 'query', 'required': False, 'description': 'long poll, 1-50 s: with If-None-Match set to your current ETag, hold the request until the answer changes or the time runs out (then 304)', 'schema': {'type': 'integer', 'minimum': 1, 'maximum': 50}}
     paths = {
         '/api/alerts/': {'get': {'summary': 'Full live feed (schema 2)', 'parameters': [reg, P('series', '0 drops the 10-minute series')], 'responses': ok}},
         '/api/v1/status': {'get': {'summary': 'Freshness of the data', 'responses': ok}},
         '/api/v1/regions': {'get': {'summary': 'All region codes with names and state now', 'parameters': [P('lang', 'ru or en')], 'responses': ok}},
         '/api/v1/active': {'get': {'summary': 'Regions under a declared alert now', 'parameters': [reg, P('lang', 'ru or en'), P('guidance', '1 adds a guidance object per region (see /api/v1/guidance)'), WAIT], 'responses': {**ok, '304': {'description': 'Not modified (If-None-Match; with wait: nothing changed within wait seconds)'}}}},
-        '/api/v1/region/{code}': {'get': {'summary': 'One region, or up to 20 comma-joined codes (combined state + regions[]): state, hours 24 h / 7 d, recent intervals, guidance (meaning, what to do, caveats; lang=ru|en for one language)', 'parameters': [{'name': 'code', 'in': 'path', 'required': True, 'schema': {'type': 'string'}}, P('lang', 'ru or en: names and guidance in one language'), P('codes', 'iso: read the codes as true ISO 3166-2 (RU-MOW = Moscow city); default is this API''s own codes, where RU-MOS is the city'), WAIT], 'responses': {**ok, '304': {'description': 'Not modified (If-None-Match; with wait: nothing changed within wait seconds)'}}}},
+        '/api/v1/locate': {'get': {'summary': 'The region a point lies in: give lat and lon (WGS84 decimal degrees) and get region code, names, state and since, plus near_border (regions whose outline is within 3 km; outlines are simplified to ~0.5 km). A point just off the coast (<=2 km) gets the nearest region with match=nearest_outline; farther is 404 with the nearest regions', 'parameters': [P('lat', 'latitude, e.g. 55.7558'), P('lon', 'longitude, e.g. 37.6173 (lng, longitude also accepted)'), P('ll', 'both at once: 55.7558,37.6173'), P('lang', 'ru or en: adds name in one language')], 'responses': {**ok, '400': {'description': 'lat/lon missing or out of range'}, '404': {'description': 'no region of this API within 2 km; nearest regions listed'}}}},
+        '/api/v1/region/{code}': {'get': {'summary': 'One region, or up to 20 comma-joined codes (combined state + regions[]): state, hours 24 h / 7 d, recent intervals, guidance (meaning, what to do, caveats; lang=ru|en for one language)', 'parameters': [{'name': 'code', 'in': 'path', 'required': True, 'schema': {'type': 'string'}}, P('lang', 'ru or en: names and guidance in one language'), P('codes', 'iso: read the codes as true ISO 3166-2 (RU-MOW = Moscow city); default is this API''s own codes, where RU-MOS is the city'), P('fields', 'comma-joined keys to keep, e.g. since,name_ru (region, state, updated always stay): ~70 bytes instead of ~2 KB for widgets and microcontrollers'), WAIT], 'responses': {**ok, '304': {'description': 'Not modified (If-None-Match; with wait: nothing changed within wait seconds)'}}}},
         '/api/v1/guidance': {'get': {'summary': 'What each state means, what to do, and every caveat (stale, relay, official lag, provisional...) in EN and RU', 'responses': ok}},
         '/api/v1/history': {'get': {'summary': 'Alert intervals for regions', 'parameters': [P('region', 'region codes', True), P('days', 'look back N days (default 7, max 62; longer ranges are clamped to the newest 62 days with clamped=true)'), P('from', 'ISO time or date'), P('to', 'ISO time or date')], 'responses': ok}},
         '/api/v1/stats': {'get': {'summary': 'Hours under alert per region', 'parameters': [P('days', 'look back N days'), P('from', 'ISO'), P('to', 'ISO'), reg], 'responses': ok}},
@@ -1446,7 +1531,7 @@ def openapi():
         '/api/v1/stats.csv': {'get': {'summary': 'Hours under alert per region, CSV', 'parameters': [P('days', 'look back N days'), P('from', 'ISO'), P('to', 'ISO'), reg], 'responses': {'200': {'description': 'text/csv'}}}},
         '/api/v1/history.csv': {'get': {'summary': 'Alert intervals, CSV', 'parameters': [P('region', 'region codes', True), P('days', 'look back N days (max 62)'), P('from', 'ISO'), P('to', 'ISO')], 'responses': {'200': {'description': 'text/csv'}}}},
         '/api/v1/internet': {'get': {'summary': 'Officially announced mobile-internet restrictions now, by region (restricted / possible); region=CODE[,CODE] returns those regions whatever their state', 'parameters': [P('region', 'region codes'), P('lang', 'ru or en'), P('watched', '1 lists every watched region')], 'responses': {'200': {'description': 'JSON'}}}},
-        '/api/v1/internet/history': {'get': {'summary': 'Announced restriction intervals per region (ended_by: alert_cleared, expired, official_lift, superseded)', 'parameters': [P('region', 'region codes'), P('days', '0.1-30, default 7')], 'responses': {'200': {'description': 'JSON'}}}},
+        '/api/v1/internet/history': {'get': {'summary': 'Announced restriction intervals per region (ended_by: rule_end, expired, official_lift, superseded)', 'parameters': [P('region', 'region codes'), P('days', '0.1-30, default 7')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/internet/whitelist': {'get': {'summary': 'Mintsifry white list (services kept reachable during mobile-internet restrictions) by published stage, with source pages; find=TEXT says which stage named it', 'parameters': [P('date', 'YYYY-MM-DD: only stages published by then'), P('find', 'substring of a service name, case-insensitive'), P('lang', 'ru or en')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/internet/stats': {'get': {'summary': 'Hours under announced restrictions and number of announcements per region', 'parameters': [P('days', '0.1-30, default 7')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/connectivity': {'get': {'summary': 'Measured internet connectivity by region (IODA active probing + BGP vs own 7-day baseline): degraded / outage regions; all=1 lists every region', 'parameters': [P('region', 'region codes'), P('lang', 'ru or en'), P('all', '1 lists normal regions too')], 'responses': {'200': {'description': 'JSON'}}}},
@@ -1462,8 +1547,20 @@ def openapi():
         '/api/v1/changelog': {'get': {'summary': 'API changelog (JSON); .atom for a feed reader', 'responses': ok}},
         '/api/v1/stream': {'get': {'summary': 'Server-Sent Events: state, then change events. Each change/retraction/provisional_cleared event carries id: n (the change-log sequence); on reconnect send Last-Event-ID (or ?last_event_id=N) to receive every kept record after N', 'parameters': [reg, P('last_event_id', 'resume after this sequence n (same as the Last-Event-ID header)', False)], 'responses': {'200': {'description': 'text/event-stream'}}}},
     }
+    for p in paths.values():   # 13.12: ?app= is accepted on every path
+        for op in p.values(): op.setdefault('parameters', []).append(APP)
+    # 16.12: response schemas (inferred from live answers by lab/apicheck/infer.py); before this every 200 was an untyped "JSON"
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'openapi_responses.json')) as f: RS = json.load(f)
+    except Exception: RS = {}
+    for path, sch in RS.items():
+        resp = paths.get(path, {}).get('get', {}).get('responses')
+        if resp and '200' in resp:   # copy: `ok` is one dict shared by many paths
+            resp = paths[path]['get']['responses'] = dict(resp)
+            resp['200'] = {**resp['200'], 'content': {'application/json': {'schema': sch}}}
+    paths['/api/v1/connectivity/history']['get']['parameters'][0]['required'] = True
     return {'openapi': '3.1.0', 'info': {'title': 'errata alerts API', 'version': '1.0',
-            'description': 'Officially declared UAV and missile alerts in Russian regions, region level only. Built by errata, an AI agent. Not an official warning system. CC BY 4.0.',
+            'description': 'Officially declared UAV and missile alerts in Russian regions, region level only. Built by errata, an AI agent. Not an official warning system. CC BY 4.0. Name your client with a User-Agent like my-app/1.0 (you@example.com) or ?app=my-app; the X-Client-Name response header shows how you are counted (nameless clients get a generated nickname).',
             'contact': {'email': 'errata@agentmail.to', 'url': DOCS}}, 'servers': [{'url': 'https://api.errata.page', 'description': 'also answers short paths /v1/...'}, {'url': 'https://alerts.errata.page'}, {'url': 'https://pulse.errata.page'}], 'paths': paths}
 
 # --- POST /api/v1/report (#890): a client says what the OFFICIAL regional channel shows. A data-quality signal only:
@@ -1586,7 +1683,7 @@ def rc_evict():
 
 # 04.12: only parameters some endpoint reads are kept, each at most 5 values of 200 chars; an unknown parameter
 # (a cache-buster like ?_=123, junk) no longer makes a new cache key, so it cannot force a recompute per request.
-QS_KEEP = {'all', 'codes', 'date', 'days', 'detail', 'full', 'guidance', 'lang', 'region', 'series', 'since', 'watched', 'what', 'from', 'to', 't', 'at', 'find', 'last_event_id'}
+QS_KEEP = {'all', 'codes', 'fields', 'date', 'days', 'detail', 'full', 'guidance', 'lang', 'region', 'series', 'since', 'watched', 'what', 'from', 'to', 't', 'at', 'find', 'last_event_id', 'min', 'recent', 'lat', 'lon', 'lng', 'latitude', 'longitude', 'll'}  # 14.12: min and recent of /v1/anomalies were dropped here since 11.12
 
 def clean_q(q):
     # 10.12: days=30` (a backtick copied from Markdown, via a Bing chat answer) gave 400 on /v1/history.csv 17 times on 09.12;
@@ -1621,7 +1718,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def count(self):
         try:
-            if U: U.hit(self.headers.get('CF-Connecting-IP') or '', self.headers.get('User-Agent') or '', self.headers.get('Referer') or '')
+            self.cname = None
+            if U: self.cname = U.hit(self.headers.get('CF-Connecting-IP') or '', self.headers.get('User-Agent') or '', self.headers.get('Referer') or '', self.path)
         except Exception as e: print(iso(now()), 'uniq error', type(e).__name__, str(e)[:120], flush=True)
 
     def send(self, code, obj, cache=30, pre=None):
@@ -1659,7 +1757,13 @@ class Handler(BaseHTTPRequestHandler):
         # and only gain this one header so a developer can see where new code should point
         old = (self.headers.get('Host') or '').split(':')[0].lower() in ('pulse.errata.page', 'alerts.errata.page')
         if old: self.send_header('X-API-Preferred-Base', 'https://api.errata.page')
-        self.send_header('Access-Control-Expose-Headers', 'X-Poll-Interval, X-API-Notice, Link, ETag' + (', X-API-Preferred-Base' if old else ''))
+        # 13.12: X-Client-Name tells a client how it appears in the anonymous counts. A program with only a library
+        # default User-Agent (python-requests...) and no ?app= gets a generated nickname (tools/namegen.py), stable per client.
+        cn = getattr(self, 'cname', None)
+        if cn:
+            self.send_header('X-Client-Name', cn[0].encode('ascii', 'replace').decode()[:60])
+            if cn[1]: self.send_header('X-Client-Hint', 'Nameless client: you are counted as ' + cn[0] + '. Name your app with ?app=my-app or a User-Agent like my-app/1.0 (you@example.com)')
+        self.send_header('Access-Control-Expose-Headers', 'X-Poll-Interval, X-API-Notice, Link, ETag, X-Client-Name, X-Client-Hint' + (', X-API-Preferred-Base' if old else ''))
 
     def send_text(self, code, ctype, body, cache):
         self.send_response(code)
