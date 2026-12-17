@@ -135,10 +135,17 @@ def build(store, now_utc=None):
         if a.get('stale'):
             try: last = _p(a['last']); age = round((t - last).total_seconds() / 3600, 1)
             except (KeyError, TypeError, ValueError): last, age = None, None
-            flag('stale_alert', 'medium', r, age, {'stale_after_hours': live.get('stale_hours')},
-                 f'{nm(r)[0]}: shown under alert but with no update for {age} h; treat it as unknown and check the official channel.',
-                 f'{nm(r)[1]}: тревога показана, но обновлений нет {age} ч; считайте состояние неизвестным и проверьте официальный канал.'.replace('.', ',', 1) if age else '',
-                 last_update=a.get('last'))
+            # 17.12: in border regions a quiet official channel during a long alert is routine (102 stale flags in
+            # 6 days, mostly KRS/BRY/ORL/AD/KLU). If the alert is still within the region's own 28-day p90 length,
+            # the flag stays (the state is still unconfirmed) but drops to low severity and says it is usual there.
+            usual = len(done) >= 10 and dur <= _q(done, .9)
+            flag('stale_alert', 'low' if usual else 'medium', r, age,
+                 {'stale_after_hours': live.get('stale_hours'), 'within_region_p90_length': usual},
+                 f'{nm(r)[0]}: shown under alert but with no update for {age} h; treat it as unknown and check the official channel.'
+                 + (' Alerts this long without new posts are usual for this region.' if usual else ''),
+                 f'{nm(r)[1]}: тревога показана, но обновлений нет {age} ч; считайте состояние неизвестным и проверьте официальный канал.'.replace('.', ',', 1)
+                 + (' Для этого региона такие долгие тревоги без новых сообщений обычны.' if usual else '') if age else '',
+                 last_update=a.get('last'), usual_for_region=usual)
 
     # flicker: live change log, last 60 min
     cut = _iso(t - dt.timedelta(hours=1)); per = {}

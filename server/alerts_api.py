@@ -925,7 +925,7 @@ def net_api(path, q, meta):
         for r in sorted(want or watched):
             st = net_state(r)
             if not want and st['state'] in ('clear', 'not_watched'): continue
-            item = {'region': r, 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'), **st}
+            item = {'region': r, 'iso_3166_2': iso_code(r), 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'), **st}
             if L: item['name'] = S.names.get(r, {}).get(L)
             rows.append(item)
         return {**base, 'count': len([x for x in rows if x['state'] in ('restricted', 'possible')]), 'regions': rows,
@@ -938,7 +938,7 @@ def net_api(path, q, meta):
     if path == '/api/v1/internet/history':
         return {**base, 'from': iso(t0), 'to': iso(t), 'regions': {r: ints.get(r, []) for r in sorted(want or ints)},
                 'history_from': (S.net_ev[0]['at'] if getattr(S, 'net_ev', None) else None)}
-    rows = [{'region': r, 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'),
+    rows = [{'region': r, 'iso_3166_2': iso_code(r), 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'),
              'announcements': len(v), 'hours_restricted': round(sum(x['minutes_in_range'] for x in v if x['state'] == 'restricted') / 60, 2),
              'hours_possible': round(sum(x['minutes_in_range'] for x in v if x['state'] == 'possible') / 60, 2)} for r, v in ints.items()]
     rows.sort(key=lambda x: -(x['hours_restricted'] + x['hours_possible']))
@@ -996,7 +996,7 @@ def conn_api(path, q, meta):
         for r in sorted(want or regs):
             st = conn_state(r)
             if not want and st['status'] == 'normal' and q.get('all', [''])[0] != '1': continue
-            item = {'region': r, 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'), **st}
+            item = {'region': r, 'iso_3166_2': iso_code(r), 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'), **st}
             if L: item['name'] = S.names.get(r, {}).get(L)
             rows.append(item)
         cnt = {k: sum(1 for x in regs.values() if x.get('status') == k) for k in ('normal', 'degraded', 'outage', 'no_data')}
@@ -1013,7 +1013,7 @@ def conn_api(path, q, meta):
         for r, v in st.items():
             if want and r not in want: continue
             if not want and q.get('all', [''])[0] != '1' and not v['episodes']: continue
-            item = {'region': r, 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'), **v,
+            item = {'region': r, 'iso_3166_2': iso_code(r), 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'), **v,
                     'worst_at': ts(v['worst_at']), 'first_bad_at': ts(v['first_bad_at'])}
             if L: item['name'] = S.names.get(r, {}).get(L)
             rows.append(item)
