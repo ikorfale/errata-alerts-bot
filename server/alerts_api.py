@@ -18,7 +18,7 @@ Endpoints (all GET, JSON, CORS *, ETag/304):
   /api/v1/regions[?lang=ru|en]    every region code with names and its state now
   /api/v1/active[?region=..]      just the regions under alert now (small answer for bots)
   /api/v1/locate?lat=&lon=        the region a point lies in (coordinates -> code + state, near_border)
-  /api/v1/region/<CODE>[,<CODE>]  one region (or up to 20, comma-joined, with a combined state): state now, hours 24 h / 7 d, last intervals
+  /api/v1/region/<CODE>[,<CODE>]  one region (or up to 20 comma-joined, 100 or 'all' with ?fields=, with a combined state): state now, hours 24 h / 7 d, last intervals
   /api/v1/history?region=..&days=7|from=..&to=..   alert intervals from 5-minute snapshots (+-5 min), plus `coverage`:
                                   snapshot gaps and per-region official-source dark minutes (how far a quiet stretch holds)
   /api/v1/stats?days=7            hours under alert and alerts started, per region
@@ -1286,11 +1286,20 @@ def api(path, q):
         return out
     if path.startswith('/api/v1/regions/'): path = '/api/v1/region/' + path[len('/api/v1/regions/'):]   # 05.12: plural form was a 404
     if path.startswith('/api/v1/region/'):
-        codes = from_iso(q, [c for c in (norm_code(x) for x in unquote(path.rsplit('/', 1)[1]).split(',')) if c])
+        # 18.12: a launcher widget swept ~85 regions one request each (1013 429s on 17.12). With ?fields= the answer is small,
+        # so the comma limit rises to 100 and /region/all names every region: one request instead of 85.
+        fl0 = any(x.strip() for x in ','.join(q.get('fields', [])).split(','))
+        tail = unquote(path.rsplit('/', 1)[1])
+        if tail.strip().lower() == 'all': codes = sorted(S.names)
+        else: codes = from_iso(q, [c for c in (norm_code(x) for x in tail.split(',')) if c])
         known = lambda r: r in S.names or r in (j.get('active') or {})
         bad = [r for r in codes if not known(r)]
-        if not codes or bad or len(codes) > 20:
-            e = {'error': 'unknown region' + (': ' + ','.join(bad) if bad else ''), 'regions': '/api/v1/regions', 'hint': 'one code, or up to 20 joined by commas: /api/v1/region/RU-MOS,RU-MOW'}
+        lim = 100 if fl0 else 20
+        if tail.strip().lower() == 'all' and not fl0:
+            return 400, {'error': '/region/all needs ?fields= (e.g. ?fields=state,since); without it use /api/v1/regions', 'regions': '/api/v1/regions'}
+        if not codes or bad or len(codes) > lim:
+            e = {'error': 'unknown region' + (': ' + ','.join(bad) if bad else '') if (bad or not codes) else 'too many codes: %d (limit %d%s)' % (len(codes), lim, '' if fl0 else '; 100 with ?fields='),
+                 'regions': '/api/v1/regions', 'hint': 'one code, up to 20 joined by commas (/api/v1/region/RU-MOS,RU-MOW), or up to 100 / all with ?fields=state,since'}
             if bad: e['suggestions'] = suggest_codes(bad)
             return 404, e
         t = now(); ints1, ints7, ints28 = (S.windows(d) for d in (1, 7, 28))
@@ -1516,7 +1525,7 @@ def openapi():
         '/api/v1/regions': {'get': {'summary': 'All region codes with names and state now', 'parameters': [P('lang', 'ru or en')], 'responses': ok}},
         '/api/v1/active': {'get': {'summary': 'Regions under a declared alert now', 'parameters': [reg, P('lang', 'ru or en'), P('guidance', '1 adds a guidance object per region (see /api/v1/guidance)'), WAIT], 'responses': {**ok, '304': {'description': 'Not modified (If-None-Match; with wait: nothing changed within wait seconds)'}}}},
         '/api/v1/locate': {'get': {'summary': 'The region a point lies in: give lat and lon (WGS84 decimal degrees) and get region code, names, state and since, plus near_border (regions whose outline is within 3 km; outlines are simplified to ~0.5 km). A point just off the coast (<=2 km) gets the nearest region with match=nearest_outline; farther is 404 with the nearest regions', 'parameters': [P('lat', 'latitude, e.g. 55.7558'), P('lon', 'longitude, e.g. 37.6173 (lng, longitude also accepted)'), P('ll', 'both at once: 55.7558,37.6173'), P('lang', 'ru or en: adds name in one language')], 'responses': {**ok, '400': {'description': 'lat/lon missing or out of range'}, '404': {'description': 'no region of this API within 2 km; nearest regions listed'}}}},
-        '/api/v1/region/{code}': {'get': {'summary': 'One region, or up to 20 comma-joined codes (combined state + regions[]): state, hours 24 h / 7 d, recent intervals, guidance (meaning, what to do, caveats; lang=ru|en for one language)', 'parameters': [{'name': 'code', 'in': 'path', 'required': True, 'schema': {'type': 'string'}}, P('lang', 'ru or en: names and guidance in one language'), P('codes', 'iso: read the codes as true ISO 3166-2 (RU-MOW = Moscow city); default is this API''s own codes, where RU-MOS is the city'), P('fields', 'comma-joined keys to keep, e.g. since,name_ru (region, state, updated always stay): ~70 bytes instead of ~2 KB for widgets and microcontrollers'), WAIT], 'responses': {**ok, '304': {'description': 'Not modified (If-None-Match; with wait: nothing changed within wait seconds)'}}}},
+        '/api/v1/region/{code}': {'get': {'summary': 'One region, or up to 20 comma-joined codes (100, or all, with ?fields=; combined state + regions[]): state, hours 24 h / 7 d, recent intervals, guidance (meaning, what to do, caveats; lang=ru|en for one language)', 'parameters': [{'name': 'code', 'in': 'path', 'required': True, 'schema': {'type': 'string'}}, P('lang', 'ru or en: names and guidance in one language'), P('codes', 'iso: read the codes as true ISO 3166-2 (RU-MOW = Moscow city); default is this API''s own codes, where RU-MOS is the city'), P('fields', 'comma-joined keys to keep, e.g. since,name_ru (region, state, updated always stay): ~70 bytes instead of ~2 KB for widgets and microcontrollers'), WAIT], 'responses': {**ok, '304': {'description': 'Not modified (If-None-Match; with wait: nothing changed within wait seconds)'}}}},
         '/api/v1/guidance': {'get': {'summary': 'What each state means, what to do, and every caveat (stale, relay, official lag, provisional...) in EN and RU', 'responses': ok}},
         '/api/v1/history': {'get': {'summary': 'Alert intervals for regions', 'parameters': [P('region', 'region codes', True), P('days', 'look back N days (default 7, max 62; longer ranges are clamped to the newest 62 days with clamped=true)'), P('from', 'ISO time or date'), P('to', 'ISO time or date')], 'responses': ok}},
         '/api/v1/stats': {'get': {'summary': 'Hours under alert per region', 'parameters': [P('days', 'look back N days'), P('from', 'ISO'), P('to', 'ISO'), reg], 'responses': ok}},

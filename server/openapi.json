@@ -908,7 +908,7 @@
   },
   "/api/v1/region/{code}": {
    "get": {
-    "summary": "One region, or up to 20 comma-joined codes (combined state + regions[]): state, hours 24 h / 7 d, recent intervals, guidance (meaning, what to do, caveats; lang=ru|en for one language)",
+    "summary": "One region, or up to 20 comma-joined codes (100, or all, with ?fields=; combined state + regions[]): state, hours 24 h / 7 d, recent intervals, guidance (meaning, what to do, caveats; lang=ru|en for one language)",
     "parameters": [
      {
       "name": "code",
