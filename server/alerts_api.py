@@ -56,6 +56,7 @@ import conn_stats        # 04.12 #928: /v1/connectivity/stats, replay of the liv
 import alerts_asof       # 04.12 #956: /v1/asof (as shown at T) and /v1/rules (rule versions with effective times)
 import alerts_anomalies  # 11.12: live anomaly detectors, /v1/anomalies
 import alerts_mcp        # 11.12: MCP server at /mcp (Streamable HTTP, stateless)
+import alerts_a2a        # 18.12: A2A agent at /a2a, card at /.well-known/agent-card.json
 import alerts_locate     # 16.12: /v1/locate, point -> region
 import api_uniq          # 06.12: distinct anonymous clients per day (keyed hash of CF-Connecting-IP, never the address)
 
@@ -1796,7 +1797,8 @@ class Handler(BaseHTTPRequestHandler):
         self.count()
         try:
             if path == '/api/v1/mcp': return self.mcp()
-            if path != '/api/v1/report': return self.send(405, {'error': 'POST is accepted only on /api/v1/report and /mcp'})
+            if path == '/api/v1/a2a': return self.a2a()
+            if path != '/api/v1/report': return self.send(405, {'error': 'POST is accepted only on /api/v1/report, /mcp and /a2a'})
             try: n = int(self.headers.get('Content-Length') or 0)
             except ValueError: return self.send(400, {'error': 'bad Content-Length'})
             if n <= 0 or n > 2048: return self.send(413 if n > 2048 else 400, {'error': 'JSON body of at most 2 KB required'})
@@ -1828,13 +1830,32 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(202); self.send_header('Access-Control-Allow-Origin', '*'); self.send_header('Content-Length', '0'); self.end_headers(); return
         self.send(code, obj, cache=0)
 
+    def a2a(self):
+        try: n = int(self.headers.get('Content-Length') or 0)
+        except ValueError: return self.send(400, {'error': 'bad Content-Length'})
+        if n <= 0 or n > 65536: return self.send(413 if n > 65536 else 400, {'error': 'JSON-RPC body of at most 64 KB required'})
+        code, obj = alerts_a2a.handle(self.rfile.read(n), {'api': api, 'names': S.names}, self.headers.get('User-Agent') or '')
+        self.send(code, obj, cache=0)
+
     def do_GET(self, head=False):
         self.head = head
         u = urlsplit(self.path); path = u.path.rstrip('/') or '/'; q = clean_q(parse_qs(u.query[:4096]))
         self.legacy = path == '/api/alerts'
         self.count()
         try:
+            if path == '/api/v1/agent-card':   # 18.12: A2A agent card (/.well-known/agent-card.json and agent.json map here)
+                return self.send(200, alerts_a2a.card(), cache=3600)
+            if path == '/api/v1/a2a':
+                return self.send(405, {'error': 'A2A endpoint: POST JSON-RPC (SendMessage or message/send). Agent card: https://api.errata.page/.well-known/agent-card.json'})
             if path == '/api/v1/mcp':   # Streamable HTTP: no server-initiated SSE stream here, so GET is 405 (spec-allowed)
+                acc = self.headers.get('Accept') or ''
+                if 'text/html' in acc and 'text/event-stream' not in acc:
+                    # 19.12: 8 of 50 GET /mcp in a day were browsers (people clicking the URL in a directory); they got a
+                    # JSON 405. A browser now lands on the MCP setup section of the docs; MCP clients still get 405.
+                    ru = (self.headers.get('Accept-Language') or '').lower().startswith('ru')
+                    self.send_response(303); self.send_header('Location', 'https://api.errata.page' + ('/ru' if ru else '') + '/docs/#mcp')
+                    self.send_header('Vary', 'Accept, Accept-Language'); self.send_header('Content-Length', '0'); self.end_headers()
+                    return
                 self.send_response(405); self.send_header('Allow', 'POST, OPTIONS')
                 b = json.dumps({'error': 'MCP endpoint: POST JSON-RPC here (Streamable HTTP, no session). Add it to your MCP client as a remote server: https://api.errata.page/mcp', 'docs': 'https://api.errata.page/llms.txt'}).encode()
                 self.send_header('Content-Type', 'application/json'); self.send_header('Access-Control-Allow-Origin', '*'); self.send_header('Content-Length', str(len(b))); self.end_headers()
