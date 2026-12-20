@@ -1192,12 +1192,36 @@ def insight_short(r):
     keep = ('label', 'day_hours', 'baseline_median_hours', 'week_hours', 'week_change_pct', 'peak_hours_msk', 'night_share', 'median_alert_minutes_28d')
     return {'day': o['day'], **{k: x[k] for k in keep if k in x}, 'more': '/api/v1/insights?region=' + r}
 
+REGION_FILTERED = ('/api/v1/active', '/api/v1/changes', '/api/v1/stats', '/api/v1/anomalies')
+_NOW_ONLY = ('t', 'at', 'date', 'from', 'to', 'since')
+TIME_IGNORED = {'/api/v1/active': _NOW_ONLY, '/api/v1/history': ('t', 'at', 'date', 'since'), '/api/v1/stats': ('t', 'at', 'date', 'since')}
+TIME_HINT = {'/api/v1/active': 'it is the current state; for a past moment use /v1/asof?t=ISO, for a range /v1/history?from=&to=',
+             '/api/v1/history': 'use from=ISO&to=ISO or days=N; for one moment use /v1/asof?t=ISO',
+             '/api/v1/stats': 'use from=ISO&to=ISO or days=N'}
+
 def api(path, q):
     j = S.live
     upd = j.get('updated')
     meta = {'updated': upd, 'docs': DOCS}
     n = notice()
     if n: meta['api_notice'] = n
+    # 20.12 synthesis (history?region=all gave {"ALL": []}): a mistyped code must never read as "no alerts". Probe that day:
+    # /v1/active, /v1/changes, /v1/stats, /v1/anomalies answered region=XX with 200 and an empty list. All unknown -> 400;
+    # some unknown -> answered for the rest, with unknown_regions named.
+    if path in REGION_FILTERED and q.get('region'):
+        codes = filt_regions(q)
+        unknown = [c for c in codes if c not in S.names]
+        if unknown and len(unknown) == len(codes):
+            return 400, {'error': 'unknown region code(s): ' + ','.join(unknown), 'regions': '/api/v1/regions', 'docs': DOCS}
+        if unknown: meta['unknown_regions'] = unknown
+    # 20.12 #1166: a time parameter the endpoint does not read must not be answered with "now". Probe that day:
+    # /v1/active?at=1990-01-01 gave today's 7 regions; /v1/history?date=2030-01-01 gave the last 7 days. No live client
+    # sent such a parameter (access log 29.11-20.12), so refusing breaks nobody.
+    bad = [k for k in TIME_IGNORED.get(path, ()) if k in q]
+    if bad:
+        return 400, {'error': f"{path[4:]} does not read {','.join(bad)}: " + TIME_HINT.get(path, ''), 'docs': DOCS}
+    if path in ('/api/v1/history', '/api/v1/stats') and 'to' in q and 'from' not in q:
+        return 400, {'error': 'to needs from (to alone was read as "the last 7 days"): use from=ISO&to=ISO or days=N', 'docs': DOCS}
     if path == '/api/alerts':
         out = legacy(q)
         # not in a region-filtered legacy answer: an ESP32 gets ~250 bytes there and may parse into a fixed buffer
@@ -1343,9 +1367,21 @@ def api(path, q):
             rng['data_since'] = iso(first)
             if t0 < first: rng['partial_range'] = True; rng['partial_note'] = 'the range starts before data_since: no data, not "no alerts", before it'
         want = set(filt_regions(q))
-        if path == '/api/v1/history' and not want: return 400, {'error': 'give region=CODE[,CODE] (or use /api/v1/stats for all regions)'}
+        if path == '/api/v1/history' and not want:
+            return 400, {'error': 'give region=CODE[,CODE], or region=all for every region (or use /api/v1/stats for hours per region)',
+                         'example': '/api/v1/history?region=RU-KRS&days=2', 'all_regions': '/api/v1/history?region=all&days=1'}
+        # 20.12 (log 19.12: /v1/history?region=all answered {"ALL": []}, an unknown code that read as "no alerts"):
+        # region=all means every region; codes this API does not know are named in unknown_regions, not shown as quiet.
+        unknown = []
+        if path == '/api/v1/history':
+            if 'ALL' in want: want = (want - {'ALL'}) | set(S.names)
+            unknown = sorted(r for r in want if r not in S.names)
+            want -= set(unknown)
+            if unknown and not want:
+                return 400, {'error': 'unknown region code(s): ' + ','.join(unknown), 'regions': '/api/v1/regions', 'all_regions': '/api/v1/history?region=all&days=1'}
         ints = S.intervals(t0, t1, want or None)
         if path == '/api/v1/history':
+            if unknown: rng = {**rng, 'unknown_regions': unknown, 'unknown_note': 'not region codes of this API (see /api/v1/regions); left out, not "no alerts"'}
             return {**meta, 'from': iso(t0), 'to': iso(t1), **rng, 'precision': 'intervals come from 5-minute snapshots: +-5 min; end_unknown = our snapshots stopped, not an all-clear; end null = still on; ended = all_clear (an all-clear was published) or dropped (left the map with no all-clear: stale or expired, so the true end is unknown), null before 2026-12-01 or when unmatched; decided_by = relay (news-relay channels) or official (the regional official channel rule, in force since official_since, +-15 min); relay_then_official = the switch fell inside the interval; official_kinds = the official rule covers only these kinds, relays decide the rest; rule_changes = the official rule widened or changed inside the interval (at, kinds)',
                     'regions': {r: ints.get(r, []) for r in sorted(want)},
                     'coverage': history_coverage(t0, t1, want)}
@@ -1436,6 +1472,8 @@ def text_api(path, q):
     if path == '/api/v1/calendar.ics':
         want = set(filt_regions(q))
         if not want: return 400, 'text/plain', b'ERR give region=CODE\n', 0
+        bad = sorted(r for r in want if r not in S.names)   # 20.12: a typo gave an empty calendar that looked like quiet
+        if bad: return 400, 'text/plain', ('ERR unknown region code(s): ' + ','.join(bad) + ' (see /api/v1/regions)\n').encode(), 0
         L = lang_names(q) or 'ru'; ru = L == 'ru'; t = now()
         ints = S.intervals(t - dt.timedelta(days=30), t, want)
         f = lambda s: s.replace('-', '').replace(':', '')
