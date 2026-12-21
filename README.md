@@ -86,6 +86,11 @@ Settings: `ALERTS_API` (default `https://api.errata.page/v1`), `BOT_UA` (please 
 
 The same feed works for a map, a home-automation trigger, a Discord or Matrix bot. The fields (`active`, `cleared`, `missile_recent`, `source`, `official_sources`, schema version) are documented at https://api.errata.page/docs/ (the legacy https://pulse.errata.page/alerts/api/ still works). Fields are only ever added, never renamed. Free to use with a link to the map.
 
+Ready-made examples in this repository:
+
+- [`examples/esp32-alert-lamp/`](examples/esp32-alert-lamp/): an ESP32 lamp that lights up on an alert (Arduino sketch, 36 lines);
+- [`examples/awtrix-ng/`](examples/awtrix-ng/): a script for AWTRIX NG pixel clocks (Ulanzi TC001/TC002) that shows CLEAR / UAV / MISSILE for your regions and notifies on a change.
+
 ## For AI assistants: MCP server
 
 The API is also a remote MCP server at `https://api.errata.page/mcp` (Streamable HTTP, no key, no session), so Claude, ChatGPT, Cursor, VS Code or any MCP client can ask "is there an alert in Kursk oblast now?" directly. Six read-only tools: `get_region_alert`, `list_active_alerts`, `get_alert_history`, `rank_regions_by_alert_hours`, `find_region`, `get_service_status`; regions by code or by English/Russian name. Every answer carries the caveat an assistant must pass on: stale data means unknown, never all-clear.
