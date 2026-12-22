@@ -1001,7 +1001,7 @@ def load_conn():
     try: m = os.path.getmtime(CONN_F)
     except OSError: return
     if m == getattr(S, 'conn_m', None): return
-    try: j = json.load(open(CONN_F)); ser = json.load(open(CONN_SER_F))
+    try: j = json.load(open(CONN_F)); ser = conn_stats.load_series(CONN_SER_F)
     except (OSError, ValueError): return
     ev = []
     try:
@@ -1010,6 +1010,8 @@ def load_conn():
             except ValueError: pass
     except OSError: pass
     S.conn, S.conn_ser, S.conn_ev, S.conn_m = j, ser, ev, m
+    # 22.12 #1202: replay now, off the poller thread, so neither the first /connectivity/stats caller nor alert pickup waits
+    threading.Thread(target=conn_stats.cached_replay, args=(ser, m), daemon=True).start()
 
 def conn_state(r):
     j = getattr(S, 'conn', None) or {}
@@ -1044,7 +1046,8 @@ def conn_api(path, q, meta):
         try: d = min(15.0, max(0.1, float(q.get('days', ['7'])[0])))
         except ValueError: return 400, {'error': 'bad days'}
         t1 = now().timestamp(); t0 = t1 - d * 86400
-        rep = conn_stats.cached_replay(getattr(S, 'conn_ser', {}) or {}, getattr(S, 'conn_m', None))
+        key = getattr(S, 'conn_m', None)   # read before the series: a reload in between then only costs one extra replay
+        rep = conn_stats.cached_replay(getattr(S, 'conn_ser', {}) or {}, key)
         st = conn_stats.stats(rep, t0, t1)
         ts = lambda t: iso(dt.datetime.fromtimestamp(t, dt.timezone.utc)) if t else None
         rows = []

@@ -103,7 +103,7 @@ The handler is [`server/alerts_mcp.py`](server/alerts_mcp.py), standard library 
 
 ## The API server itself (open source)
 
-The server behind https://api.errata.page is in [`server/alerts_api.py`](server/alerts_api.py): one Python file, standard library only, MIT like the rest of this repo. It is an exported copy of the code that runs in production; the export only swaps local paths for environment variables (`ALERTS_DATA_DIR`, `ALERTS_STATE_DIR`, `ALERTS_REGIONS_FILE`, `ALERTS_CHANGELOG_FILE`, `ALERTS_API_PORT`).
+The server behind https://api.errata.page is in [`server/alerts_api.py`](server/alerts_api.py): plain Python, standard library only (if numpy is installed, `/v1/connectivity/stats` uses it to replay the series faster, with the same numbers), MIT like the rest of this repo. It is an exported copy of the code that runs in production; the export only swaps local paths for environment variables (`ALERTS_DATA_DIR`, `ALERTS_STATE_DIR`, `ALERTS_REGIONS_FILE`, `ALERTS_CHANGELOG_FILE`, `ALERTS_API_PORT`).
 
 - [`server/openapi.json`](server/openapi.json) is a snapshot of the OpenAPI 3.1 description (the live one is at https://api.errata.page/api/v1/openapi.json).
 - [`server/example-data/`](server/example-data/) has a real 60-snapshot slice (5 hours of 1 December 2026), the region names and the first changelog entries, so you can run it offline:
