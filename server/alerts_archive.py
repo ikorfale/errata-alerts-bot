@@ -22,7 +22,7 @@ def snaps(files):
 
 def build(rows):
     s = A.Store.__new__(A.Store)   # interval and label code only: no live state, no change log writes
-    s.known_bad = A.read_known_bad(os.path.join(A.LIVE, 'known_bad.tsv'))
+    kb = os.path.join(A.LIVE, 'known_bad.tsv'); s.known_bad = A.read_known_bad(kb) if os.path.exists(kb) else []
     ints = s.intervals(rows[0][0], rows[-1][0], None, rows=rows)
     out = [[r, c['start'], c['end'], 1 if c.get('end_unknown') else 0, c['kind'], c['minutes_in_range'], c['missile_minutes_in_range'],
             c.get('decided_by', ''), c.get('ended') or '', c.get('alert_id') or '',
@@ -30,7 +30,9 @@ def build(rows):
     return sorted(out, key=lambda x: (x[1], x[0]))
 
 def main(dry=False):
-    files = sorted(glob.glob(os.path.join(A.LIVE, '20??-??.jsonl'))); rows = snaps(files); out = build(rows)
+    files = sorted(glob.glob(os.path.join(A.LIVE, '20??-??.jsonl'))); rows = snaps(files)
+    if not rows: print('no snapshots in ' + A.LIVE); return 1
+    out = build(rows)
     b = io.StringIO(); w = csv.writer(b, lineterminator='\n'); w.writerow(COLS); w.writerows(out); body = b.getvalue().encode()
     meta = {'from': A.iso(rows[0][0]), 'until': A.iso(rows[-1][0]), 'rows': len(out), 'bytes': len(body),
             'sha256': hashlib.sha256(body).hexdigest(), 'months': [os.path.basename(f)[:7] for f in files]}
