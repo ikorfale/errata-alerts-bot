@@ -2259,13 +2259,13 @@
   },
   "/api/v1/history": {
    "get": {
-    "summary": "Alert intervals for regions",
+    "summary": "Alert intervals for regions; region=all returns every region in one request",
     "parameters": [
      {
       "name": "region",
       "in": "query",
       "required": true,
-      "description": "region codes",
+      "description": "region codes, or all for every region",
       "schema": {
        "type": "string"
       }
@@ -3280,13 +3280,13 @@
   },
   "/api/v1/history.csv": {
    "get": {
-    "summary": "Alert intervals, CSV",
+    "summary": "Alert intervals, CSV; region=all is every region in one file",
     "parameters": [
      {
       "name": "region",
       "in": "query",
       "required": true,
-      "description": "region codes",
+      "description": "region codes, or all for every region",
       "schema": {
        "type": "string"
       }

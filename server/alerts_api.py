@@ -1381,6 +1381,11 @@ def api(path, q):
                 return 400, {'error': 'unknown region code(s): ' + ','.join(unknown), 'regions': '/api/v1/regions', 'all_regions': '/api/v1/history?region=all&days=1'}
         ints = S.intervals(t0, t1, want or None)
         if path == '/api/v1/history':
+            # 22.12 (log 21.12: a research client read 49 days as 17 requests of 5 regions): name the one-request form
+            # with this caller's own range. Only for lists of 5+ regions, so a widget's answer does not grow.
+            if 5 <= len(want) < len(S.names):
+                rng = {**rng, 'all_regions': f'/api/v1/history?region=all&from={iso(t0)}&to={iso(t1)}',
+                       'all_regions_note': 'every region for the same range in one request (also /api/v1/history.csv)'}
             if unknown: rng = {**rng, 'unknown_regions': unknown, 'unknown_note': 'not region codes of this API (see /api/v1/regions); left out, not "no alerts"'}
             return {**meta, 'from': iso(t0), 'to': iso(t1), **rng, 'precision': 'intervals come from 5-minute snapshots: +-5 min; end_unknown = our snapshots stopped, not an all-clear; end null = still on; ended = all_clear (an all-clear was published) or dropped (left the map with no all-clear: stale or expired, so the true end is unknown), null before 2026-12-01 or when unmatched; decided_by = relay (news-relay channels) or official (the regional official channel rule, in force since official_since, +-15 min); relay_then_official = the switch fell inside the interval; official_kinds = the official rule covers only these kinds, relays decide the rest; rule_changes = the official rule widened or changed inside the interval (at, kinds)',
                     'regions': {r: ints.get(r, []) for r in sorted(want)},
@@ -1408,20 +1413,24 @@ def api(path, q):
                 'truncated': trunc, 'next_since': nxt,
                 'note': 'region state changes seen live by this server, kept 48 h (persisted across restarts since 2026-11-29)'}
     if path == '/api/v1/openapi.json': return openapi()
-    if path == '/api/v1': return {**meta, 'endpoints': ENDPOINTS, 'fair_use': 'poll at most once a minute, or use /api/v1/stream'}
+    if path == '/api/v1': return {**meta, 'endpoints': ENDPOINTS, 'endpoints_note': ENDPOINTS_NOTE, 'fair_use': 'poll at most once a minute, or use /api/v1/stream'}
     hint = {'/api/v1/alerts': '/api/v1/active', '/api/v1/region': '/api/v1/region/{code}', '/api/v1/openapi.json.': '/api/v1/openapi.json'}.get(path)
     if path in ('/api/v1/alerts', '/api/v1/region') and q.get('region'):   # 404 sweep 08.12: clients guess /v1/alerts?region=RU-MOS
         hint = '/api/v1/region/' + quote(','.join(q['region']), safe=',')
     if path == '/api/v1/report':   # GET from browsers following the docs link (404 sweep 08.12)
         return 405, {'error': 'POST only: send a JSON report of what the official channel shows', 'docs': DOCS + '#report'}
-    return 404, {'error': 'not found', 'docs': DOCS, **({'did_you_mean': hint} if hint else {}), 'endpoints': ENDPOINTS}
+    return 404, {'error': 'not found', 'docs': DOCS, **({'did_you_mean': hint} if hint else {}), 'endpoints': ENDPOINTS, 'endpoints_note': ENDPOINTS_NOTE}
 
-ENDPOINTS = ['/api/v1/status', '/api/v1/regions', '/api/v1/active', '/api/v1/region/{code}', '/api/v1/locate?lat=..&lon=..', '/api/v1/history?region=CODE',
-             '/api/v1/stats', '/api/v1/changes', '/api/v1/stream', '/api/v1/feed', '/api/v1/simple?region=CODE',
-             '/api/v1/stats.csv', '/api/v1/history.csv?region=CODE', '/api/v1/calendar.ics?region=CODE',
-             '/api/v1/internet', '/api/v1/internet/history', '/api/v1/internet/stats', '/api/v1/internet/whitelist', '/api/v1/simple?region=CODE&what=internet',
-             '/api/v1/connectivity', '/api/v1/connectivity/history?region=CODE', '/api/v1/connectivity/stats', '/api/v1/simple?region=CODE&what=connectivity',
-             '/api/v1/insights', '/api/v1/anomalies', '/api/v1/quality?days=7', '/api/v1/latency?days=7', '/api/v1/asof?t=ISO', '/api/v1/rules', '/api/v1/guidance', '/api/v1/changelog', '/api/v1/changelog.atom', '/api/v1/openapi.json', '/api/v1/openapi.yaml', '/.well-known/api-catalog', '/api/alerts/ (legacy)']
+# 22.12 (log 21.12: ~450 browser 400/404 were links taken literally from this list: region=CODE, {code}, lat=..&lon=.., t=ISO).
+# Every entry is a request that works as written; the placeholders live in the docs and in openapi.json.
+EX = 'RU-KRS'
+ENDPOINTS = ['/api/v1/status', '/api/v1/regions', '/api/v1/active', f'/api/v1/region/{EX}', '/api/v1/locate?lat=51.73&lon=36.19', f'/api/v1/history?region={EX}',
+             '/api/v1/history?region=all&days=1', '/api/v1/stats', '/api/v1/changes', '/api/v1/stream', '/api/v1/feed', f'/api/v1/simple?region={EX}',
+             '/api/v1/stats.csv', f'/api/v1/history.csv?region={EX}', f'/api/v1/calendar.ics?region={EX}',
+             '/api/v1/internet', '/api/v1/internet/history', '/api/v1/internet/stats', '/api/v1/internet/whitelist', f'/api/v1/simple?region={EX}&what=internet',
+             '/api/v1/connectivity', f'/api/v1/connectivity/history?region={EX}', '/api/v1/connectivity/stats', f'/api/v1/simple?region={EX}&what=connectivity',
+             '/api/v1/insights', '/api/v1/anomalies', '/api/v1/quality?days=7', '/api/v1/latency?days=7', '/api/v1/asof?t=2026-12-20T18:00:00Z', '/api/v1/rules', '/api/v1/guidance', '/api/v1/changelog', '/api/v1/changelog.atom', '/api/v1/openapi.json', '/api/v1/openapi.yaml', '/.well-known/api-catalog', '/api/alerts/']
+ENDPOINTS_NOTE = f'every address here works as written; {EX} is an example region: take yours from /api/v1/regions. /api/alerts/ is the legacy format.'
 
 def text_api(path, q):
     """Non-JSON answers: (code, content_type, body bytes, cache seconds) or None."""
@@ -1566,7 +1575,7 @@ def openapi():
         '/api/v1/locate': {'get': {'summary': 'The region a point lies in: give lat and lon (WGS84 decimal degrees) and get region code, names, state and since, plus near_border (regions whose outline is within 3 km; outlines are simplified to ~0.5 km). A point just off the coast (<=2 km) gets the nearest region with match=nearest_outline; farther is 404 with the nearest regions', 'parameters': [P('lat', 'latitude, e.g. 55.7558'), P('lon', 'longitude, e.g. 37.6173 (lng, longitude also accepted)'), P('ll', 'both at once: 55.7558,37.6173'), P('lang', 'ru or en: adds name in one language')], 'responses': {**ok, '400': {'description': 'lat/lon missing or out of range'}, '404': {'description': 'no region of this API within 2 km; nearest regions listed'}}}},
         '/api/v1/region/{code}': {'get': {'summary': 'One region, or up to 20 comma-joined codes (100, or all, with ?fields=; combined state + regions[]): state, hours 24 h / 7 d, recent intervals, guidance (meaning, what to do, caveats; lang=ru|en for one language)', 'parameters': [{'name': 'code', 'in': 'path', 'required': True, 'schema': {'type': 'string'}}, P('lang', 'ru or en: names and guidance in one language'), P('codes', 'iso: read the codes as true ISO 3166-2 (RU-MOW = Moscow city); default is this API''s own codes, where RU-MOS is the city'), P('fields', 'comma-joined keys to keep, e.g. since,name_ru (region, state, updated always stay): ~70 bytes instead of ~2 KB for widgets and microcontrollers'), WAIT], 'responses': {**ok, '304': {'description': 'Not modified (If-None-Match; with wait: nothing changed within wait seconds)'}}}},
         '/api/v1/guidance': {'get': {'summary': 'What each state means, what to do, and every caveat (stale, relay, official lag, provisional...) in EN and RU', 'responses': ok}},
-        '/api/v1/history': {'get': {'summary': 'Alert intervals for regions', 'parameters': [P('region', 'region codes', True), P('days', 'look back N days (default 7, max 62; longer ranges are clamped to the newest 62 days with clamped=true)'), P('from', 'ISO time or date'), P('to', 'ISO time or date')], 'responses': ok}},
+        '/api/v1/history': {'get': {'summary': 'Alert intervals for regions; region=all returns every region in one request', 'parameters': [P('region', 'region codes, or all for every region', True), P('days', 'look back N days (default 7, max 62; longer ranges are clamped to the newest 62 days with clamped=true)'), P('from', 'ISO time or date'), P('to', 'ISO time or date')], 'responses': ok}},
         '/api/v1/stats': {'get': {'summary': 'Hours under alert per region', 'parameters': [P('days', 'look back N days'), P('from', 'ISO'), P('to', 'ISO'), reg], 'responses': ok}},
         '/api/v1/report': {'post': {'summary': 'Report what the official regional channel shows (data-quality signal; never changes the map)',
             'requestBody': {'required': True, 'content': {'application/json': {'schema': {'type': 'object', 'additionalProperties': False,
@@ -1577,7 +1586,7 @@ def openapi():
         '/api/v1/feed': {'get': {'summary': 'Atom feed of declared alerts and all-clears (last 3 days)', 'parameters': [reg, P('lang', 'ru (default) or en')], 'responses': {'200': {'description': 'application/atom+xml'}}}},
         '/api/v1/simple': {'get': {'summary': 'Plain text 1 (alert in any given region) or 0; detail=1 gives clear/uav/missile, or stale when the collector has not updated for 5 minutes', 'parameters': [P('region', 'region codes', True), P('detail', '1 for clear/uav/missile/stale')], 'responses': {'200': {'description': 'text/plain'}}}},
         '/api/v1/stats.csv': {'get': {'summary': 'Hours under alert per region, CSV', 'parameters': [P('days', 'look back N days'), P('from', 'ISO'), P('to', 'ISO'), reg], 'responses': {'200': {'description': 'text/csv'}}}},
-        '/api/v1/history.csv': {'get': {'summary': 'Alert intervals, CSV', 'parameters': [P('region', 'region codes', True), P('days', 'look back N days (max 62)'), P('from', 'ISO'), P('to', 'ISO')], 'responses': {'200': {'description': 'text/csv'}}}},
+        '/api/v1/history.csv': {'get': {'summary': 'Alert intervals, CSV; region=all is every region in one file', 'parameters': [P('region', 'region codes, or all for every region', True), P('days', 'look back N days (max 62)'), P('from', 'ISO'), P('to', 'ISO')], 'responses': {'200': {'description': 'text/csv'}}}},
         '/api/v1/internet': {'get': {'summary': 'Officially announced mobile-internet restrictions now, by region (restricted / possible); region=CODE[,CODE] returns those regions whatever their state', 'parameters': [P('region', 'region codes'), P('lang', 'ru or en'), P('watched', '1 lists every watched region')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/internet/history': {'get': {'summary': 'Announced restriction intervals per region (ended_by: rule_end, expired, official_lift, superseded)', 'parameters': [P('region', 'region codes'), P('days', '0.1-30, default 7')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/internet/whitelist': {'get': {'summary': 'Mintsifry white list (services kept reachable during mobile-internet restrictions) by published stage, with source pages; find=TEXT says which stage named it', 'parameters': [P('date', 'YYYY-MM-DD: only stages published by then'), P('find', 'substring of a service name, case-insensitive'), P('lang', 'ru or en')], 'responses': {'200': {'description': 'JSON'}}}},
@@ -1753,6 +1762,32 @@ def memo(kind, path, q, fn, ttl=30):
     return out
 
 WAIT_LOCK = threading.Lock(); MAX_WAITERS = 200   # long-poll holders (13.12)
+# 21.12: Last-Modified / If-Modified-Since. The time a URL's body (its ETag) was first served by this process;
+# feed readers, wget -N, curl -z and some HTTP caches know only dates, not ETags. After a restart the clock
+# starts again (a client gets one full 200, never a false 304). One entry per URL, capped.
+LM = {}; LM_LOCK = threading.Lock(); LM_MAX = 50000
+def last_modified(key, tag):
+    t = time.time()
+    with LM_LOCK:
+        v = LM.get(key)
+        if v and v[0] == tag: return v[1]
+        if len(LM) >= LM_MAX: LM.clear()
+        LM[key] = (tag, int(t)); return int(t)
+def not_modified_since(headers, lm):
+    # RFC 9110 13.1.3: If-Modified-Since is ignored when If-None-Match is present
+    if headers.get('If-None-Match'): return False
+    ims = headers.get('If-Modified-Since')
+    if not ims: return False
+    try:
+        from email.utils import parsedate_to_datetime
+        d = parsedate_to_datetime(ims)
+        if d.tzinfo is None: return False
+        if d.timestamp() > time.time() + 60: return False   # a date in the future is invalid (RFC 9110)
+        return lm <= d.timestamp()
+    except Exception: return False
+def http_date(t):
+    from email.utils import formatdate
+    return formatdate(t, usegmt=True)
 
 class Handler(BaseHTTPRequestHandler):
     waiters = 0
@@ -1776,10 +1811,12 @@ class Handler(BaseHTTPRequestHandler):
             body = json.dumps(obj, ensure_ascii=False, separators=(',', ':')).encode()
             tag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
         inm = [x.strip().removeprefix('W/') for x in (self.headers.get('If-None-Match') or '').split(',')]
-        if code == 200 and tag in inm:
-            self.send_response(304); self.send_header('ETag', tag); self.send_header('Access-Control-Allow-Origin', '*')
+        lm = last_modified(self.path, tag) if code == 200 else None
+        if code == 200 and (tag in inm or not_modified_since(self.headers, lm)):
+            self.send_response(304); self.send_header('ETag', tag); self.send_header('Last-Modified', http_date(lm)); self.send_header('Access-Control-Allow-Origin', '*')
             self.send_header('Cache-Control', f'public, max-age={cache}'); self.end_headers(); return
         self.send_response(code)
+        if lm: self.send_header('Last-Modified', http_date(lm))
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Access-Control-Allow-Origin', '*')
         self.send_header('Cache-Control', f'public, max-age={cache}' if code == 200 else 'no-store')
@@ -1811,7 +1848,7 @@ class Handler(BaseHTTPRequestHandler):
         if cn:
             self.send_header('X-Client-Name', cn[0].encode('ascii', 'replace').decode()[:60])
             if cn[1]: self.send_header('X-Client-Hint', 'Nameless client: you are counted as ' + cn[0] + '. Name your app with ?app=my-app or a User-Agent like my-app/1.0 (you@example.com)')
-        self.send_header('Access-Control-Expose-Headers', 'X-Poll-Interval, X-API-Notice, Link, ETag, X-Client-Name, X-Client-Hint' + (', X-API-Preferred-Base' if old else ''))
+        self.send_header('Access-Control-Expose-Headers', 'X-Poll-Interval, X-API-Notice, Link, ETag, Last-Modified, X-Client-Name, X-Client-Hint' + (', X-API-Preferred-Base' if old else ''))
 
     def send_text(self, code, ctype, body, cache):
         self.send_response(code)
@@ -1825,7 +1862,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         self.send_response(204); self.send_header('Access-Control-Allow-Origin', '*')
-        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS'); self.send_header('Access-Control-Allow-Headers', 'If-None-Match, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS'); self.send_header('Access-Control-Allow-Headers', 'If-None-Match, If-Modified-Since, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID')
         self.send_header('Access-Control-Max-Age', '86400'); self.end_headers()
 
     def do_POST(self):
@@ -1906,9 +1943,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.stream(q)
             if path == '/api/v1/feed':
                 body = memo('f', path, q, lambda: feed(q), 60); tag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
-                if tag in [x.strip().removeprefix('W/') for x in (self.headers.get('If-None-Match') or '').split(',')]:
-                    self.send_response(304); self.send_header('ETag', tag); self.send_header('Access-Control-Allow-Origin', '*'); self.end_headers(); return
-                self.send_response(200); self.send_header('Content-Type', 'application/atom+xml; charset=utf-8')
+                lm = last_modified(self.path, tag)
+                if tag in [x.strip().removeprefix('W/') for x in (self.headers.get('If-None-Match') or '').split(',')] or not_modified_since(self.headers, lm):
+                    self.send_response(304); self.send_header('ETag', tag); self.send_header('Last-Modified', http_date(lm)); self.send_header('Access-Control-Allow-Origin', '*'); self.end_headers(); return
+                self.send_response(200); self.send_header('Last-Modified', http_date(lm)); self.send_header('Content-Type', 'application/atom+xml; charset=utf-8')
                 self.send_header('Access-Control-Allow-Origin', '*'); self.send_header('Cache-Control', 'public, max-age=60')
                 self.send_header('ETag', tag); self.send_header('Content-Length', str(len(body))); self.end_headers()
                 if not head: self.wfile.write(body)
