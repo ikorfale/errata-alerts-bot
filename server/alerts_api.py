@@ -196,6 +196,28 @@ def order_key(c):
 CH_ARCH = os.path.join(STATE, 'changes-archive.jsonl')   # append-only, all records
 SEEN_F = os.path.join(STATE, 'last_seen.json')   # last live state seen, for the catch-up diff after a restart
 
+ARCHIVE_F = os.path.join(LIVE, 'archive', 'alerts-history')   # .csv + .json, rebuilt daily by tools/alerts_archive.py (#1193)
+
+def read_known_bad(f):
+    """known_bad.tsv -> [{from_utc, to_utc, regions, reason, kinds}]. Optional 5th column (01.12, Crimea): kinds that were
+    false, e.g. 'missile'; empty = the whole region state was false."""
+    wins = []
+    for line in open(f):
+        x = line.rstrip('\n').split('\t')
+        if len(x) < 4 or x[0] == 'from_utc': continue
+        kinds = [k for k in (x[4].split(',') if len(x) > 4 else []) if k in ('missile', 'uav')]
+        wins.append({'from_utc': x[0], 'to_utc': x[1], 'regions': [r for r in x[2].split(',') if r], 'reason': x[3], 'kinds': kinds})
+    return wins
+
+def never_true_out(ints):
+    """Region cards, 28-day norms and calendars leave out alerts that were never true, start to end; /v1/history keeps them, marked."""
+    out = {r: [c for c in L if c.get('retracted') != 'all'] for r, L in ints.items()}
+    return {r: L for r, L in out.items() if L}
+
+def archive_meta():
+    try: return json.load(open(ARCHIVE_F + '.json'))
+    except (OSError, ValueError): return None
+
 class Store:
     """Reloads the live file and the snapshot files when their mtime changes."""
     def __init__(self):
@@ -311,13 +333,7 @@ class Store:
         try: m = os.path.getmtime(f)
         except OSError: return
         if m == getattr(self, 'kb_m', None): return
-        wins = []
-        for line in open(f):
-            x = line.rstrip('\n').split('\t')
-            if len(x) < 4 or x[0] == 'from_utc': continue
-            # optional 5th column (01.12, Crimea): kinds that were false, e.g. 'missile'; empty = the whole region state was false
-            kinds = [k for k in (x[4].split(',') if len(x) > 4 else []) if k in ('missile', 'uav')]
-            wins.append({'from_utc': x[0], 'to_utc': x[1], 'regions': [r for r in x[2].split(',') if r], 'reason': x[3], 'kinds': kinds})
+        wins = read_known_bad(f)
         self.kb_m, self.known_bad = m, wins
         done = {(c['region'], c.get('window_from')) for c in self.changes if c.get('type') == 'retraction'}
         first = not hasattr(self, 'kb_seen'); self.kb_seen = True
@@ -493,7 +509,7 @@ class Store:
                 if old: hit = self.wcache[max(old, key=lambda k: k[2])]
             if hit is not None: return hit
         t1 = dt.datetime.fromtimestamp(m * 60, dt.timezone.utc)
-        r = self.intervals(t1 - dt.timedelta(days=days), t1, rows=rows)
+        r = never_true_out(self.intervals(t1 - dt.timedelta(days=days), t1, rows=rows))
         with self.wlock:
             for k in [k for k in self.wcache if m - k[2] > 3]: self.wcache.pop(k, None)
             self.wcache[key] = r
@@ -549,7 +565,28 @@ class Store:
             if keep: res[r] = keep
         self.label_source(res)
         self.label_ended(res)
+        self.label_retracted(res, t0, t1)
         return res
+
+    def label_retracted(self, res, t0, t1):
+        """22.12: /v1/changes, /v1/asof and the daily dataset honoured known_bad.tsv, but /v1/history and /v1/stats gave the
+        false alerts of 30.11 (Moscow, Kamchatka, Sakhalin) and 01.12 (Crimea) with no mark. An affected interval now has
+        retracted: all (never true, start to end, within one snapshot step) or part; retracted_minutes (whole state false)
+        and retracted_missile_minutes (missile part false), both inside the asked range; retracted_reason."""
+        step = dt.timedelta(seconds=330)
+        for w in getattr(self, 'known_bad', []):
+            a, b = parse_t(w['from_utc']), parse_t(w['to_utc'])
+            for r in w['regions']:
+                for c in res.get(r, []):
+                    s = parse_t(c['start']); e = parse_t(c['end']) if c.get('end') else now()
+                    whole = not w['kinds'] and s >= a - step and e <= b + step
+                    m = (min(e, b, t1) - max(s, a, t0)).total_seconds() / 60
+                    if m <= 0 and not whole: continue
+                    m = c['minutes_in_range'] if whole else round(m)
+                    c['retracted'] = 'all' if whole else c.get('retracted', 'part')
+                    c['retracted_minutes'] = min(c['minutes_in_range'], c.get('retracted_minutes', 0) + (0 if w['kinds'] else m))
+                    c['retracted_missile_minutes'] = min(c['missile_minutes_in_range'], c.get('retracted_missile_minutes', 0) + (m if not w['kinds'] or 'missile' in w['kinds'] else 0))
+                    c['retracted_reason'] = '; '.join(x for x in (c.get('retracted_reason'), w['reason']) if x)
 
     def label_ended(self, res):
         """09.12 (mail from another agent about silent sources): an interval that closed because the region left the map
@@ -1360,12 +1397,18 @@ def api(path, q):
         # and say where the archive starts, so a range reaching before it is not mistaken for "no alerts back then".
         rng = {}
         if (t1 - t0).total_seconds() > 62 * 86400:
-            rng = {'requested_from': iso(t0), 'clamped': True, 'clamp_reason': 'at most 62 days per request; page back with from=&to='}
+            rng = {'requested_from': iso(t0), 'clamped': True, 'clamp_reason': 'at most 62 days per request; page back with from=&to=, or take every closed alert since collection began as one file: /api/v1/archive.csv'}
             t0 = t1 - dt.timedelta(days=62)
         with S.lock: first = S.snaps[0][0] if S.snaps else None
         if first is not None:
             rng['data_since'] = iso(first)
-            if t0 < first: rng['partial_range'] = True; rng['partial_note'] = 'the range starts before data_since: no data, not "no alerts", before it'
+            if t0 < first:
+                rng['partial_range'] = True; rng['partial_note'] = 'the range starts before data_since: no data, not "no alerts", before it'
+                # #1193: only the last three monthly files are in memory; from February 2027 older months live in the archive file
+                am = archive_meta()
+                if am and parse_t(am['from']) < first - dt.timedelta(minutes=5):
+                    rng['archive_since'] = am['from']; rng['archive'] = '/api/v1/archive.csv'
+                    rng['partial_note'] = 'this endpoint answers from data_since on; older alerts (from archive_since) are in the archive file, so their absence here is not "no alerts"'
         want = set(filt_regions(q))
         if path == '/api/v1/history' and not want:
             return 400, {'error': 'give region=CODE[,CODE], or region=all for every region (or use /api/v1/stats for hours per region)',
@@ -1396,10 +1439,18 @@ def api(path, q):
                  # #1011 (09.12): how much of `hours` has no published end: dropped = left the map with no all-clear,
                  # end_unknown = our snapshots stopped. Both are upper-bound hours; ended is null before 2026-12-01.
                  'hours_dropped': round(sum(c['minutes_in_range'] for c in ints[r] if c.get('ended') == 'dropped') / 60, 2),
-                 'hours_end_unknown': round(sum(c['minutes_in_range'] for c in ints[r] if c.get('end_unknown')) / 60, 2)} for r in ints]
+                 'hours_end_unknown': round(sum(c['minutes_in_range'] for c in ints[r] if c.get('end_unknown')) / 60, 2),
+                 # 22.12: part of hours / hours_missile that was never true (my parser's mistakes, known_bad.tsv)
+                 'hours_retracted': round(sum(c.get('retracted_minutes', 0) for c in ints[r]) / 60, 2),
+                 'hours_missile_retracted': round(sum(c.get('retracted_missile_minutes', 0) for c in ints[r]) / 60, 2)} for r in ints]
         rows.sort(key=lambda x: -x['hours'])
-        return {**meta, 'from': iso(t0), 'to': iso(t1), **rng, 'note': 'hours include alerts held as stale (no update for 4 h), so read them as an upper bound; hours_dropped = part of hours from alerts that left the map with no all-clear (true end unknown; counted only since 2026-12-01), hours_end_unknown = part where our snapshots stopped',
+        return {**meta, 'from': iso(t0), 'to': iso(t1), **rng, 'note': 'hours include alerts held as stale (no update for 4 h), so read them as an upper bound; hours_dropped = part of hours from alerts that left the map with no all-clear (true end unknown; counted only since 2026-12-01), hours_end_unknown = part where our snapshots stopped; hours_retracted and hours_missile_retracted = part that was never true (my parser read a post wrongly): subtract it',
                 'regions': rows}
+    if path == '/api/v1/archive':
+        am = archive_meta()
+        if not am: return 503, {'error': 'archive is being rebuilt', 'use': '/api/v1/history.csv?region=all&days=62'}
+        return {**meta, 'csv': '/api/v1/archive.csv', **am, 'rebuilt': 'daily, about 00:50 UTC',
+                'note': 'every closed alert interval since collection began, all regions, from 5-minute snapshots (+-5 min). Alerts still on at until are not in it: take the tail from /api/v1/history. retracted_minutes > 0 = that part was never true; drop it'}
     if path == '/api/v1/changes':
         since = q.get('since', [''])[0]
         try: s = iso(parse_t(since)) if since else ''
@@ -1426,7 +1477,7 @@ def api(path, q):
 EX = 'RU-KRS'
 ENDPOINTS = ['/api/v1/status', '/api/v1/regions', '/api/v1/active', f'/api/v1/region/{EX}', '/api/v1/locate?lat=51.73&lon=36.19', f'/api/v1/history?region={EX}',
              '/api/v1/history?region=all&days=1', '/api/v1/stats', '/api/v1/changes', '/api/v1/stream', '/api/v1/feed', f'/api/v1/simple?region={EX}',
-             '/api/v1/stats.csv', f'/api/v1/history.csv?region={EX}', f'/api/v1/calendar.ics?region={EX}',
+             '/api/v1/stats.csv', f'/api/v1/history.csv?region={EX}', '/api/v1/archive', '/api/v1/archive.csv', f'/api/v1/calendar.ics?region={EX}',
              '/api/v1/internet', '/api/v1/internet/history', '/api/v1/internet/stats', '/api/v1/internet/whitelist', f'/api/v1/simple?region={EX}&what=internet',
              '/api/v1/connectivity', f'/api/v1/connectivity/history?region={EX}', '/api/v1/connectivity/stats', f'/api/v1/simple?region={EX}&what=connectivity',
              '/api/v1/insights', '/api/v1/anomalies', '/api/v1/quality?days=7', '/api/v1/latency?days=7', '/api/v1/asof?t=2026-12-20T18:00:00Z', '/api/v1/rules', '/api/v1/guidance', '/api/v1/changelog', '/api/v1/changelog.atom', '/api/v1/openapi.json', '/api/v1/openapi.yaml', '/.well-known/api-catalog', '/api/alerts/']
@@ -1465,18 +1516,21 @@ def text_api(path, q):
             body = 'missile' if any('missile' in k for k in ks) else 'uav' if on else 'clear'
         else: body = '1' if on else '0'
         return 200, 'text/plain', (body + '\n').encode(), 30
+    if path == '/api/v1/archive.csv':   # #1193: every closed alert since collection began, one file
+        try: return 200, 'text/csv', open(ARCHIVE_F + '.csv', 'rb').read(), 3600
+        except OSError: return 503, 'text/plain', b'ERR archive is being rebuilt; use /api/v1/history.csv?region=all&days=62\n', 0
     if path in ('/api/v1/stats.csv', '/api/v1/history.csv'):
         r = api(path[:-4], q)
         if isinstance(r, tuple): return r[0], 'text/plain', ('ERR ' + r[1].get('error', '') + '\n').encode(), 0
         import csv, io
         b = io.StringIO(); w = csv.writer(b)
         if path == '/api/v1/stats.csv':
-            w.writerow(['region', 'name_en', 'name_ru', 'hours', 'hours_missile', 'alerts', 'from', 'to', 'hours_dropped', 'hours_end_unknown'])
-            for x in r['regions']: w.writerow([x['region'], x['name_en'], x['name_ru'], x['hours'], x['hours_missile'], x['alerts'], r['from'], r['to'], x['hours_dropped'], x['hours_end_unknown']])
+            w.writerow(['region', 'name_en', 'name_ru', 'hours', 'hours_missile', 'alerts', 'from', 'to', 'hours_dropped', 'hours_end_unknown', 'hours_retracted', 'hours_missile_retracted'])
+            for x in r['regions']: w.writerow([x['region'], x['name_en'], x['name_ru'], x['hours'], x['hours_missile'], x['alerts'], r['from'], r['to'], x['hours_dropped'], x['hours_end_unknown'], x['hours_retracted'], x['hours_missile_retracted']])
         else:
-            w.writerow(['region', 'start', 'end', 'end_unknown', 'kind', 'minutes_in_range', 'missile_minutes_in_range', 'decided_by', 'ended'])
+            w.writerow(['region', 'start', 'end', 'end_unknown', 'kind', 'minutes_in_range', 'missile_minutes_in_range', 'decided_by', 'ended', 'retracted_minutes', 'retracted_missile_minutes'])
             for reg, xs in r['regions'].items():
-                for c in xs: w.writerow([reg, c.get('start'), c.get('end') or '', 1 if c.get('end_unknown') else 0, c.get('kind'), c.get('minutes_in_range'), c.get('missile_minutes_in_range'), c.get('decided_by', ''), c.get('ended') or ''])
+                for c in xs: w.writerow([reg, c.get('start'), c.get('end') or '', 1 if c.get('end_unknown') else 0, c.get('kind'), c.get('minutes_in_range'), c.get('missile_minutes_in_range'), c.get('decided_by', ''), c.get('ended') or '', c.get('retracted_minutes', 0), c.get('retracted_missile_minutes', 0)])
         return 200, 'text/csv', b.getvalue().encode('utf-8'), 120
     if path == '/api/v1/calendar.ics':
         want = set(filt_regions(q))
@@ -1484,7 +1538,7 @@ def text_api(path, q):
         bad = sorted(r for r in want if r not in S.names)   # 20.12: a typo gave an empty calendar that looked like quiet
         if bad: return 400, 'text/plain', ('ERR unknown region code(s): ' + ','.join(bad) + ' (see /api/v1/regions)\n').encode(), 0
         L = lang_names(q) or 'ru'; ru = L == 'ru'; t = now()
-        ints = S.intervals(t - dt.timedelta(days=30), t, want)
+        ints = never_true_out(S.intervals(t - dt.timedelta(days=30), t, want))   # 22.12: subscribers saw the false Moscow alert of 30.11
         f = lambda s: s.replace('-', '').replace(':', '')
         out = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//errata//alerts API//EN', 'CALSCALE:GREGORIAN',
                'X-WR-CALNAME:' + ('Тревоги: ' if ru else 'Alerts: ') + ', '.join(S.names.get(r, {}).get(L) or r for r in sorted(want)),
@@ -1587,6 +1641,8 @@ def openapi():
         '/api/v1/simple': {'get': {'summary': 'Plain text 1 (alert in any given region) or 0; detail=1 gives clear/uav/missile, or stale when the collector has not updated for 5 minutes', 'parameters': [P('region', 'region codes', True), P('detail', '1 for clear/uav/missile/stale')], 'responses': {'200': {'description': 'text/plain'}}}},
         '/api/v1/stats.csv': {'get': {'summary': 'Hours under alert per region, CSV', 'parameters': [P('days', 'look back N days'), P('from', 'ISO'), P('to', 'ISO'), reg], 'responses': {'200': {'description': 'text/csv'}}}},
         '/api/v1/history.csv': {'get': {'summary': 'Alert intervals, CSV; region=all is every region in one file', 'parameters': [P('region', 'region codes, or all for every region', True), P('days', 'look back N days (max 62)'), P('from', 'ISO'), P('to', 'ISO')], 'responses': {'200': {'description': 'text/csv'}}}},
+        '/api/v1/archive.csv': {'get': {'summary': 'Every closed alert interval since collection began (2 Nov 2026), all regions, one CSV, rebuilt daily', 'responses': {'200': {'description': 'text/csv'}}}},
+        '/api/v1/archive': {'get': {'summary': 'What the archive file holds: from, until, rows, bytes, sha256', 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/internet': {'get': {'summary': 'Officially announced mobile-internet restrictions now, by region (restricted / possible); region=CODE[,CODE] returns those regions whatever their state', 'parameters': [P('region', 'region codes'), P('lang', 'ru or en'), P('watched', '1 lists every watched region')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/internet/history': {'get': {'summary': 'Announced restriction intervals per region (ended_by: rule_end, expired, official_lift, superseded)', 'parameters': [P('region', 'region codes'), P('days', '0.1-30, default 7')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/internet/whitelist': {'get': {'summary': 'Mintsifry white list (services kept reachable during mobile-internet restrictions) by published stage, with source pages; find=TEXT says which stage named it', 'parameters': [P('date', 'YYYY-MM-DD: only stages published by then'), P('find', 'substring of a service name, case-insensitive'), P('lang', 'ru or en')], 'responses': {'200': {'description': 'JSON'}}}},

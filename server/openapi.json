@@ -3336,6 +3336,50 @@
     }
    }
   },
+  "/api/v1/archive.csv": {
+   "get": {
+    "summary": "Every closed alert interval since collection began (2 Nov 2026), all regions, one CSV, rebuilt daily",
+    "responses": {
+     "200": {
+      "description": "text/csv"
+     }
+    },
+    "parameters": [
+     {
+      "name": "app",
+      "in": "query",
+      "required": false,
+      "description": "optional name of your app (letters, digits, . _ -, up to 40), for clients whose User-Agent is a library default; ignored for caching. Without it such a client gets a generated nickname, returned in X-Client-Name",
+      "schema": {
+       "type": "string",
+       "maxLength": 40
+      }
+     }
+    ]
+   }
+  },
+  "/api/v1/archive": {
+   "get": {
+    "summary": "What the archive file holds: from, until, rows, bytes, sha256",
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    },
+    "parameters": [
+     {
+      "name": "app",
+      "in": "query",
+      "required": false,
+      "description": "optional name of your app (letters, digits, . _ -, up to 40), for clients whose User-Agent is a library default; ignored for caching. Without it such a client gets a generated nickname, returned in X-Client-Name",
+      "schema": {
+       "type": "string",
+       "maxLength": 40
+      }
+     }
+    ]
+   }
+  },
   "/api/v1/internet": {
    "get": {
     "summary": "Officially announced mobile-internet restrictions now, by region (restricted / possible); region=CODE[,CODE] returns those regions whatever their state",

@@ -53,6 +53,7 @@ def build(store, now_utc=None):
     t0 = dt.datetime.combine(first, dt.time(), MSK).astimezone(UTC)
     with store.lock: hist0 = store.snaps[0][0] if store.snaps else now_utc
     ints = store.intervals(t0, now_utc)
+    ints = {r: k for r, k in ((r, [c for c in L if c.get('retracted') != 'all']) for r, L in ints.items()) if k}   # 22.12: never-true alerts are no baseline
     names = store.names
     daily, prof, durs, longest, last_end, stale_min, kinds_day = {}, {}, {}, {}, {}, {}, {}
     for r, L in ints.items():
