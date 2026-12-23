@@ -703,7 +703,7 @@ def legacy(q):
     if q.get('series', [''])[0] == '0': out.pop('series', None); out.pop('missile_series', None)
     if want:
         known = set(S.names) | set(j.get('active', {})) | set(j.get('cleared', {}))
-        for k in ('active', 'cleared', 'missile_recent', 'official_sources'):
+        for k in ('active', 'cleared', 'missile_recent', 'missile_relay', 'official_sources'):
             if isinstance(out.get(k), dict): out[k] = {r: v for r, v in out[k].items() if r in want}
         if isinstance(out.get('official_regions'), list): out['official_regions'] = [r for r in out['official_regions'] if r in want]
         unknown = [r for r in want if r not in known]
@@ -753,7 +753,7 @@ def log_provisional(r, since, why):
 def region_state(r, j):
     a = (j.get('active') or {}).get(r)
     st = {'region': r, 'state': Store.kind(a)}
-    if a: st.update({k: a[k] for k in ('since', 'last', 'stale', 'source', 'source_url', 'by', 'mchs_note', 'aviation', 'air_raid') if k in a})
+    if a: st.update({k: a[k] for k in ('since', 'last', 'stale', 'source', 'source_url', 'by', 'mchs_note', 'neighbour_clear', 'aviation', 'air_raid') if k in a})
     if a:
         why = provisional(r, j)
         if why:
@@ -763,6 +763,8 @@ def region_state(r, j):
     if c: st['cleared_at'] = c
     m = (j.get('missile_recent') or {}).get(r)
     if m: st['missile_declared_at'] = m
+    mr = (j.get('missile_relay') or {}).get(r)   # 22.12: >= 2 relays declare missile danger now, the official channel has not
+    if mr: st['missile_relay'] = mr
     return st
 
 def history_coverage(t0, t1, regions):

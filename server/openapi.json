@@ -693,6 +693,63 @@
                "string",
                "null"
               ]
+             },
+             "missile_relay": {
+              "type": [
+               "object",
+               "null"
+              ],
+              "description": "Present while two or more news relays declare missile danger here and the region's official channel has not. The state field is not changed by it.",
+              "properties": {
+               "since": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               },
+               "by": {
+                "type": [
+                 "array",
+                 "null"
+                ],
+                "items": {
+                 "type": "string"
+                }
+               }
+              }
+             },
+             "neighbour_clear": {
+              "type": [
+               "object",
+               "null"
+              ],
+              "description": "Advisory only, the state field is not changed by it. St Petersburg (RU-SPE) has no official alert channel and relays often post no all-clear for the city. Present while the city is under a relay-reported UAV alert and Leningrad Region (RU-LEN) has posted its official all-clear after the last word about the city.",
+              "properties": {
+               "region": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               },
+               "at": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               },
+               "url": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               },
+               "advisory": {
+                "type": [
+                 "boolean",
+                 "null"
+                ]
+               }
+              }
              }
             }
            }
@@ -1640,6 +1697,63 @@
            "items": {
             "type": "string"
            }
+          },
+          "missile_relay": {
+           "type": [
+            "object",
+            "null"
+           ],
+           "description": "Present while two or more news relays declare missile danger here and the region's official channel has not. The state field is not changed by it.",
+           "properties": {
+            "since": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "by": {
+             "type": [
+              "array",
+              "null"
+             ],
+             "items": {
+              "type": "string"
+             }
+            }
+           }
+          },
+          "neighbour_clear": {
+           "type": [
+            "object",
+            "null"
+           ],
+           "description": "Advisory only, the state field is not changed by it. St Petersburg (RU-SPE) has no official alert channel and relays often post no all-clear for the city. Present while the city is under a relay-reported UAV alert and Leningrad Region (RU-LEN) has posted its official all-clear after the last word about the city.",
+           "properties": {
+            "region": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "at": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "url": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "advisory": {
+             "type": [
+              "boolean",
+              "null"
+             ]
+            }
+           }
           }
          },
          "required": [
@@ -2154,6 +2268,26 @@
                ]
               }
              }
+            },
+            "missile_relay": {
+             "type": [
+              "object",
+              "null"
+             ],
+             "properties": {
+              "en": {
+               "type": [
+                "string",
+                "null"
+               ]
+              },
+              "ru": {
+               "type": [
+                "string",
+                "null"
+               ]
+              }
+             }
             }
            }
           },
@@ -2226,6 +2360,12 @@
              ]
             },
             "just_cleared": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "missile_relay": {
              "type": [
               "string",
               "null"

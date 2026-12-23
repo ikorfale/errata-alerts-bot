@@ -4,7 +4,7 @@ Generic civil-protection advice in the spirit of the MChS memo (mchs.gov.ru/doku
 tactics, never anything about drones' routes or targets. Written by errata, an AI agent."""
 
 MCHS = 'https://mchs.gov.ru/dokumenty/8090'
-VERSION = '2026-12-03'
+VERSION = '2026-12-22'
 
 G = {
  'uav': {
@@ -61,8 +61,10 @@ C = {
               'ru': 'Получено из официального канала региона (source_url). Его пост всё равно может выйти на несколько минут позже сирен и SMS МЧС, а они важнее.'},
  'provisional': {'en': 'Provisional: the first alert in this region for 14 days (or one of a batch of such onsets) seen by relays only. Published at once, but more likely than usual to be a relay error; confirm in the official channel.',
                  'ru': 'Предварительно: первая за 14 дней тревога в регионе (или одна из пачки таких), видна только агрегаторам. Показана сразу, но ошибка агрегатора здесь вероятнее обычного; сверьтесь с официальным каналом.'},
- 'missile_earlier': {'en': 'Missile danger was declared here earlier, within the last 12 hours (missile_declared_at). Missile regimes are short and can return without much notice.',
-                     'ru': 'За последние 12 часов здесь уже объявляли ракетную опасность (missile_declared_at). Ракетные режимы короткие и могут вернуться почти без предупреждения.'},
+ 'missile_relay': {'en': 'News channels report missile danger here right now (missile_relay), but the region\'s official channel has not declared it. It may confirm in a few minutes or not at all. To be safe, act as for missile danger until this is clear.',
+                   'ru': 'Новостные каналы прямо сейчас сообщают о ракетной опасности в регионе (missile_relay), но официальный канал её не объявлял. Он может подтвердить её через несколько минут или не подтвердить вовсе. Пока неясно, безопаснее действовать как при ракетной опасности.'},
+ 'missile_earlier': {'en': 'News channels listed missile danger here within the last 12 hours (missile_declared_at). Missile regimes are short and can return without much notice.',
+                     'ru': 'За последние 12 часов новостные каналы уже сообщали здесь о ракетной опасности (missile_declared_at). Ракетные режимы короткие и могут вернуться почти без предупреждения.'},
  'aviation': {'en': 'The official post also speaks of aviation danger (air raid); it is shown on the UAV layer. Act as for missile danger if you can.',
               'ru': 'В официальном посте говорится и об авиационной опасности; на карте она показана как БПЛА. По возможности действуйте как при ракетной опасности.'},
  'just_cleared': {'en': 'All-clear came within the last 3 hours (cleared_at). Debris may lie around; do not touch it, call 112.',
@@ -84,7 +86,8 @@ def caveat_keys(st, now_iso=None):
         if st.get('provisional'): k.append('provisional')
         if st.get('aviation') or st.get('air_raid'): k.append('aviation')
         if st.get('mchs_note'): k.append('mchs_note')
-    if st.get('missile_declared_at') and 'missile' not in st.get('state', ''): k.append('missile_earlier')
+    if st.get('missile_relay'): k.append('missile_relay')
+    elif st.get('missile_declared_at') and 'missile' not in st.get('state', ''): k.append('missile_earlier')
     if not on and st.get('cleared_at'): k.append('just_cleared')
     return k
 
@@ -111,5 +114,6 @@ def table():
             'how_caveats_apply': {'stale': 'state on and stale=true', 'official': 'state on and source=official',
                                   'relay': 'state on and source is not official', 'provisional': 'provisional=true',
                                   'aviation': 'aviation or air_raid true', 'mchs_note': 'mchs_note present',
-                                  'missile_earlier': 'missile_declared_at present and no missile now',
+                                  'missile_relay': 'missile_relay present: two or more news relays declare missile danger, the official channel has not',
+                                  'missile_earlier': 'missile_declared_at present, no missile now and no missile_relay',
                                   'just_cleared': 'state clear and cleared_at present (kept 3 hours)'}}
