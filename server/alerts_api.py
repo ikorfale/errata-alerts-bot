@@ -46,7 +46,7 @@ in-band: a short "api_notice" object in JSON answers for 14 days after a changel
 """
 import json, os, sys, time, glob, threading, hashlib, subprocess, re, bisect, datetime as dt
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from urllib.parse import urlsplit, parse_qs, unquote, quote
+from urllib.parse import urlsplit, parse_qs, unquote, quote, urlencode
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # helper modules sit beside this file (python -I safe)
 import alerts_guidance   # #922: meaning / what to do / caveats per state, EN+RU
@@ -1234,7 +1234,7 @@ def insight_short(r):
     keep = ('label', 'day_hours', 'baseline_median_hours', 'week_hours', 'week_change_pct', 'peak_hours_msk', 'night_share', 'median_alert_minutes_28d')
     return {'day': o['day'], **{k: x[k] for k in keep if k in x}, 'more': '/api/v1/insights?region=' + r}
 
-REGION_FILTERED = ('/api/v1/active', '/api/v1/changes', '/api/v1/stats', '/api/v1/anomalies')
+REGION_FILTERED = ('/api/v1/active', '/api/v1/changes', '/api/v1/stats', '/api/v1/anomalies', '/api/v1/insights')
 _NOW_ONLY = ('t', 'at', 'date', 'from', 'to', 'since')
 TIME_IGNORED = {'/api/v1/active': _NOW_ONLY, '/api/v1/history': ('t', 'at', 'date', 'since'), '/api/v1/stats': ('t', 'at', 'date', 'since')}
 TIME_HINT = {'/api/v1/active': 'it is the current state; for a past moment use /v1/asof?t=ISO, for a range /v1/history?from=&to=',
@@ -1476,6 +1476,26 @@ def api(path, q):
     if path == '/api/v1/report':   # GET from browsers following the docs link (404 sweep 08.12)
         return 405, {'error': 'POST only: send a JSON report of what the official channel shows', 'docs': DOCS + '#report'}
     return 404, {'error': 'not found', 'docs': DOCS, **({'did_you_mean': hint} if hint else {}), 'endpoints': ENDPOINTS, 'endpoints_note': ENDPOINTS_NOTE}
+
+# 24.12 (log 29.11-24.12, 4xx by programs that are not mine): people and coding agents trying the API for the first time guess
+# /v1/alerts, /v1/now, /v1/region/RU-KDA/history, /v1/insights/RU-BEL, /v1/codes and got a 404. The guess names one endpoint
+# without doubt, so it is answered by that endpoint, and Link rel="canonical" says which address to use. A code that is
+# not a region stays an error of that endpoint, never an empty "no alerts".
+GUESS_FLAT = {'alerts': 'active', 'now': 'active', 'current': 'active', 'codes': 'regions', 'states': 'regions'}
+GUESS_SUB = ('history', 'history.csv', 'stats', 'stats.csv', 'changes', 'insights', 'anomalies', 'internet', 'connectivity', 'simple', 'calendar.ics', 'feed', 'active')
+def guess(path, q):
+    """(path, q) an unambiguous guess stands for, or None. Never touches an address that already works."""
+    if not path.startswith('/api/v1/'): return None
+    p = path[8:].split('/')
+    if len(p) == 1 and p[0] in GUESS_FLAT: return '/api/v1/' + GUESS_FLAT[p[0]], q
+    if len(p) == 3 and p[0] in ('region', 'regions') and (p[2] in GUESS_SUB or p[2] == 'alerts'):
+        what, code = p[2], p[1]                                     # /region/RU-KDA/history
+    elif len(p) == 2 and (p[0] in GUESS_SUB or p[0] == 'alerts') and p[1] not in ('stats', 'history', 'whitelist'):
+        what, code = p[0], p[1]                                     # /insights/RU-BEL
+    else: return None
+    code = unquote(code)
+    if what in ('alerts', 'active'): return '/api/v1/region/' + quote(code, safe=','), q
+    return '/api/v1/' + what, {**q, 'region': [code]}
 
 # 22.12 (log 21.12: ~450 browser 400/404 were links taken literally from this list: region=CODE, {code}, lat=..&lon=.., t=ISO).
 # Every entry is a request that works as written; the placeholders live in the docs and in openapi.json.
@@ -1890,6 +1910,7 @@ class Handler(BaseHTTPRequestHandler):
     def extra_headers(self):
         lk = '<https://api.errata.page/docs/>; rel="service-doc", <https://api.errata.page/api/v1/openapi.json>; rel="service-desc", <https://api.errata.page/v1/changelog.atom>; rel="version-history"'
         if getattr(self, 'legacy', False): lk += ', <https://api.errata.page/v1/active>; rel="successor-version"'
+        if getattr(self, 'canon', None): lk += f', <{self.canon}>; rel="canonical"'   # a guessed address: this is the one to use
         self.send_header('Link', lk)
         self.send_header('X-Content-Type-Options', 'nosniff')   # 04.12
         n = notice()
@@ -1976,9 +1997,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self, head=False):
         self.head = head
         u = urlsplit(self.path); path = u.path.rstrip('/') or '/'; q = clean_q(parse_qs(u.query[:4096]))
-        self.legacy = path == '/api/alerts'
+        self.legacy = path == '/api/alerts'; self.canon = None
         self.count()
         try:
+            g = guess(path, q)
+            if g:
+                path, q = g
+                self.canon = 'https://api.errata.page' + path[4:] + ('?' + urlencode({k: ','.join(v) for k, v in q.items()}, safe=',:') if q else '')
             if path == '/api/v1/agent-card':   # 18.12: A2A agent card (/.well-known/agent-card.json and agent.json map here)
                 return self.send(200, alerts_a2a.card(), cache=3600)
             if path == '/api/v1/a2a':
@@ -2003,13 +2028,16 @@ class Handler(BaseHTTPRequestHandler):
                 if head: return self.send(200, {})
                 return self.stream(q)
             if path == '/api/v1/feed':
+                cs = filt_regions(q)   # 24.12: a mistyped region gave a valid feed that stayed empty for ever
+                if q.get('region') and cs and not any(c in S.names for c in cs):
+                    return self.send(400, {'error': 'unknown region code(s): ' + ','.join(cs), 'regions': '/api/v1/regions', 'docs': DOCS})
                 body = memo('f', path, q, lambda: feed(q), 60); tag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
                 lm = last_modified(self.path, tag)
                 if tag in [x.strip().removeprefix('W/') for x in (self.headers.get('If-None-Match') or '').split(',')] or not_modified_since(self.headers, lm):
                     self.send_response(304); self.send_header('ETag', tag); self.send_header('Last-Modified', http_date(lm)); self.send_header('Access-Control-Allow-Origin', '*'); self.end_headers(); return
                 self.send_response(200); self.send_header('Last-Modified', http_date(lm)); self.send_header('Content-Type', 'application/atom+xml; charset=utf-8')
                 self.send_header('Access-Control-Allow-Origin', '*'); self.send_header('Cache-Control', 'public, max-age=60')
-                self.send_header('ETag', tag); self.send_header('Content-Length', str(len(body))); self.end_headers()
+                self.send_header('ETag', tag); self.send_header('Content-Length', str(len(body))); self.extra_headers(); self.end_headers()
                 if not head: self.wfile.write(body)
                 return
             code, body, tag, cache = cached(path, q)
