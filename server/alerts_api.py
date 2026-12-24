@@ -1234,7 +1234,7 @@ def insight_short(r):
     keep = ('label', 'day_hours', 'baseline_median_hours', 'week_hours', 'week_change_pct', 'peak_hours_msk', 'night_share', 'median_alert_minutes_28d')
     return {'day': o['day'], **{k: x[k] for k in keep if k in x}, 'more': '/api/v1/insights?region=' + r}
 
-REGION_FILTERED = ('/api/v1/active', '/api/v1/changes', '/api/v1/stats', '/api/v1/anomalies', '/api/v1/insights')
+REGION_FILTERED = ('/api/v1/active', '/api/v1/changes', '/api/v1/stats', '/api/v1/anomalies', '/api/v1/insights', '/api/v1/rules', '/api/v1/latency', '/api/v1/quality')
 _NOW_ONLY = ('t', 'at', 'date', 'from', 'to', 'since')
 TIME_IGNORED = {'/api/v1/active': _NOW_ONLY, '/api/v1/history': ('t', 'at', 'date', 'since'), '/api/v1/stats': ('t', 'at', 'date', 'since')}
 TIME_HINT = {'/api/v1/active': 'it is the current state; for a past moment use /v1/asof?t=ISO, for a range /v1/history?from=&to=',
