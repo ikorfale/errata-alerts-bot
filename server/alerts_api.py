@@ -861,6 +861,43 @@ NET_NOTE = ('Mobile-internet restrictions as announced by official regional chan
             'is not bound to the current head (head changed after the channel was last checked, or the entry does not name '
             'the current head); its posts are recorded but never set or end a state until the channel is re-checked.')
 
+NET_NOTE_RU = ('Ограничения мобильного интернета, о которых объявили официальные каналы региона (губернатор, ГУ МЧС), только на уровне региона. '
+               'restricted — в официальном посте сказано, что ограничения действуют; possible — официальный пост предупреждает о возможных перебоях. '
+               'Об окончании власти сообщают редко, поэтому состояние заканчивается по правилу сборщика (ended_by=rule_end), '
+               'через 12 часов без нового поста (expired) или по официальному посту о снятии (official_lift). Причина не указывается и не подразумевается. '
+               'clear значит, что официального объявления сейчас нет, а не что мобильный интернет работает: многие регионы ограничивают его без объявления. '
+               'Это не измерение связи. source_status: ok — хотя бы один официальный источник региона успешно прочитан за последние 30 минут; '
+               'stale или never — ни один, тогда clear значит «неизвестно». source_newest_post_at — самый новый пост в этих источниках. '
+               'Telegram-канал без постов 7 дней считается спящим (dormant_sources). governor_binding (только если не проверено): канал губернатора '
+               'не привязан к действующему главе региона, его посты записываются, но состояние не меняют.')
+
+def net_last(r):
+    """25.12: the latest announced interval of a region since the record began (None = never announced in that time)."""
+    ivs = net_intervals(dt.datetime(2026, 12, 1, tzinfo=dt.timezone.utc), now(), {r}).get(r) or []
+    return {k: ivs[-1].get(k) for k in ('state', 'start', 'end', 'ended_by', 'source_url')} if ivs else None
+
+def net_text(st, last, L):
+    """25.12 (phone-lookup shows this answer to people, and 'clear' reads as 'the internet works'): one sentence to show as is.
+    It never says that the internet works, and never names a cause."""
+    ru = L == 'ru'
+    def at(x):
+        t = parse_t(x)
+        return (t + dt.timedelta(hours=3)).strftime('%d.%m %H:%M МСК') if ru else t.strftime('%d %b %H:%M UTC')
+    s = st['state']
+    if s == 'not_watched': return 'За этим регионом мы не следим: есть ли ограничения, неизвестно.' if ru else 'This region is not watched: whether there are restrictions is unknown.'
+    if s in ('restricted', 'possible'):
+        a = ({'restricted': 'Власти региона объявили об ограничении мобильного интернета', 'possible': 'Власти региона предупредили о возможных перебоях мобильного интернета'} if ru else
+             {'restricted': 'Regional authorities announced mobile-internet restrictions', 'possible': 'Regional authorities warned of possible mobile-internet disruptions'})[s]
+        out = a + (f" ({at(st['since'])})." if st.get('since') else '.')
+        if st.get('source_status') != 'ok': out += ' Официальные каналы сейчас не читаются, данные могли устареть.' if ru else ' The official channels cannot be read now, so this may be out of date.'
+        return out
+    if st.get('source_status') != 'ok': return 'Официальные каналы региона сейчас не читаются: есть ли объявление, неизвестно.' if ru else 'The official channels of this region cannot be read now: whether there is an announcement is unknown.'
+    if last:
+        return (f"Сейчас объявлений об ограничении мобильного интернета нет. Последнее было {at(last['start'])}. Связь может быть ограничена и без объявления." if ru else
+                f"No mobile-internet restriction is announced now. The last announcement was {at(last['start'])}. Service can be limited without an announcement.")
+    return ('Сейчас объявлений об ограничении мобильного интернета нет, и с 3 декабря 2026 года мы не записали здесь ни одного. Связь может быть ограничена и без объявления.' if ru else
+            'No mobile-internet restriction is announced now, and we have recorded none here since 3 December 2026. Service can be limited without an announcement.')
+
 def load_net():
     try: m = os.path.getmtime(NET_F)
     except OSError: return
@@ -952,6 +989,41 @@ def wl_api(q, meta):
         out['stages'] = st
     return out
 
+PLAN_F = os.environ.get('ALERTS_PLANNED_FILE', './data/internet_planned.json')
+
+def net_planned(day=None):
+    """25.12: advance official statements still ahead or running on `day` (UTC date), {region: item}. Hand-checked file."""
+    try: j = json.load(open(PLAN_F))
+    except (OSError, ValueError): return None, {}
+    day = day or iso(now())[:10]
+    return j, {x['region']: x for x in j['items'] if x['to'] >= day}
+
+def planned_item(x, L):
+    ru = L == 'ru'
+    return {'says': x['says'], 'from': x['from'], 'to': x['to'], 'dates_exact': x['dates_exact'], 'said_at': x['said_at'],
+            'by': x['by']['ru' if ru else 'en'], 'source_url': x['source_url'], 'primary': x['primary'], 'text': x['text']['ru' if ru else 'en']}
+
+def planned_api(q, meta):
+    j, items = net_planned()
+    if j is None: return 503, {'error': 'planned data not available'}
+    L = lang_names(q); ru = L == 'ru'; want = set(filt_regions(q)); bad = [r for r in want if r not in S.names]
+    if bad: return 400, {'error': 'unknown region: ' + ','.join(bad), 'regions': '/api/v1/regions'}
+    rows = []
+    for r in sorted(want or items):
+        x = items.get(r)
+        row = {'region': r, 'iso_3166_2': iso_code(r), 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru')}
+        row.update(planned_item(x, L) if x else {'says': 'not_found', 'text': (
+            'Мы не нашли официального заявления этого региона заранее. Это не значит, что ограничений не будет.' if ru else
+            'We found no advance official statement for this region. That does not mean there will be no restrictions.')})
+        rows.append(row)
+    return {**meta, 'about': j['about']['ru' if ru else 'en'], 'checked': j['checked'], 'count': len(items), 'regions': rows,
+            'note': ('possible: орган власти предупредил о возможных ограничениях; none_known: орган власти сказал, что сведений об ограничениях нет; '
+                     'not_found: заявления мы не нашли. dates_exact=false: точных дат власти не назвали, from и to обозначают праздники целиком. '
+                     'Что объявлено сейчас: /api/v1/internet.' if ru else
+                     'possible: an office warned that restrictions may happen; none_known: an office said it knows of none; not_found: we found no '
+                     'statement. dates_exact=false: officials gave no exact dates, from and to cover the holidays as a whole. '
+                     'What is announced right now: /api/v1/internet.')}
+
 def net_api(path, q, meta):
     j = getattr(S, 'net', None) or {}
     if not j: return 503, {'error': 'internet collector has not written yet'}
@@ -959,14 +1031,22 @@ def net_api(path, q, meta):
     watched = j.get('regions_watched') or []
     bad = [r for r in want if r not in S.names]
     if bad: return 400, {'error': 'unknown region: ' + ','.join(bad), 'regions': '/api/v1/regions'}
-    base = {**meta, 'internet_updated': j.get('updated'), 'regions_watched': len(watched), 'note': NET_NOTE}
+    base = {**meta, 'internet_updated': j.get('updated'), 'regions_watched': len(watched), 'note': NET_NOTE_RU if L == 'ru' else NET_NOTE}
     if path == '/api/v1/internet':
-        rows = []
+        rows = []; hist = None; plan = net_planned()[1]
+        if 'days' in q:   # 25.12: state and history in one request (phone-lookup made two per lookup)
+            try: d = min(30.0, max(0.1, float(q['days'][0])))
+            except ValueError: return 400, {'error': 'bad days'}
+            t = now(); hist = net_intervals(t - dt.timedelta(days=d), t, want or None); base.update({'from': iso(t - dt.timedelta(days=d)), 'to': iso(t)})
         for r in sorted(want or watched):
             st = net_state(r)
             if not want and st['state'] in ('clear', 'not_watched'): continue
             item = {'region': r, 'iso_3166_2': iso_code(r), 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'), **st}
             if L: item['name'] = S.names.get(r, {}).get(L)
+            last = net_last(r) if st['state'] != 'not_watched' else None
+            item['last_announcement'] = last; item['text'] = net_text(st, last, L)
+            if hist is not None: item['history'] = hist.get(r, [])
+            if r in plan: item['planned'] = planned_item(plan[r], L)
             rows.append(item)
         return {**base, 'count': len([x for x in rows if x['state'] in ('restricted', 'possible')]), 'regions': rows,
                 'watched': watched if q.get('watched', [''])[0] == '1' else '/api/v1/internet?watched=1'}
@@ -1270,6 +1350,7 @@ def api(path, q):
         if n and not filt_regions(q): out['api_notice'] = n
         return out
     if path == '/api/v1/internet/whitelist': return wl_api(q, meta)
+    if path == '/api/v1/internet/planned': return planned_api(q, meta)
     if path in ('/api/v1/internet', '/api/v1/internet/history', '/api/v1/internet/stats'): return net_api(path, q, meta)
     if path in ('/api/v1/connectivity', '/api/v1/connectivity/history', '/api/v1/connectivity/stats'): return conn_api(path, q, meta)
     if path == '/api/v1/guidance': return {**meta, **alerts_guidance.table()}
@@ -1370,12 +1451,12 @@ def api(path, q):
             if bad: e['suggestions'] = suggest_codes(bad)
             return 404, e
         t = now(); ints1, ints7, ints28 = (S.windows(d) for d in (1, 7, 28))
-        L = lang_names(q)
+        L = lang_names(q); plan = net_planned()[1]
         def one(r):
             rs = region_state(r, j)
             return {**rs, 'iso_3166_2': iso_code(r), 'guidance': alerts_guidance.for_state(rs, L), 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'),
                     'hours_24h': hours(ints1, r), 'alerts_24h': len(ints1.get(r, [])), 'hours_7d': hours(ints7, r), 'alerts_7d': len(ints7.get(r, [])),
-                    'recent': ints7.get(r, [])[-10:], 'internet': net_state(r), 'connectivity': conn_state(r), 'insight': insight_short(r),
+                    'recent': ints7.get(r, [])[-10:], 'internet': {**net_state(r), **({'planned': planned_item(plan[r], L)} if r in plan else {})}, 'connectivity': conn_state(r), 'insight': insight_short(r),
                     'anomalies': [{k: f[k] for k in ('kind', 'severity', 'value', 'norm', L or 'en') if k in f} for f in (_ANO['obj'] or {}).get('anomalies', []) if f.get('region') == r],
                     'context': live_context(ints28.get(r, []), rs, t)}
         prec = 'intervals come from 5-minute snapshots: +-5 min'
@@ -1487,10 +1568,11 @@ def guess(path, q):
     """(path, q) an unambiguous guess stands for, or None. Never touches an address that already works."""
     if not path.startswith('/api/v1/'): return None
     p = path[8:].split('/')
+    if len(p) == 2 and p[0] in ('internet', 'connectivity') and p[1] in ('status', 'now', 'current'): return '/api/v1/' + p[0], q   # 25.12
     if len(p) == 1 and p[0] in GUESS_FLAT: return '/api/v1/' + GUESS_FLAT[p[0]], q
     if len(p) == 3 and p[0] in ('region', 'regions') and (p[2] in GUESS_SUB or p[2] == 'alerts'):
         what, code = p[2], p[1]                                     # /region/RU-KDA/history
-    elif len(p) == 2 and (p[0] in GUESS_SUB or p[0] == 'alerts') and p[1] not in ('stats', 'history', 'whitelist'):
+    elif len(p) == 2 and (p[0] in GUESS_SUB or p[0] == 'alerts') and p[1] not in ('stats', 'history', 'whitelist', 'planned'):
         what, code = p[0], p[1]                                     # /insights/RU-BEL
     else: return None
     code = unquote(code)
@@ -1503,7 +1585,7 @@ EX = 'RU-KRS'
 ENDPOINTS = ['/api/v1/status', '/api/v1/regions', '/api/v1/active', f'/api/v1/region/{EX}', '/api/v1/locate?lat=51.73&lon=36.19', f'/api/v1/history?region={EX}',
              '/api/v1/history?region=all&days=1', '/api/v1/stats', '/api/v1/changes', '/api/v1/stream', '/api/v1/feed', f'/api/v1/simple?region={EX}',
              '/api/v1/stats.csv', f'/api/v1/history.csv?region={EX}', '/api/v1/archive', '/api/v1/archive.csv', f'/api/v1/calendar.ics?region={EX}',
-             '/api/v1/internet', '/api/v1/internet/history', '/api/v1/internet/stats', '/api/v1/internet/whitelist', f'/api/v1/simple?region={EX}&what=internet',
+             '/api/v1/internet', '/api/v1/internet/history', '/api/v1/internet/stats', '/api/v1/internet/whitelist', '/api/v1/internet/planned', f'/api/v1/simple?region={EX}&what=internet',
              '/api/v1/connectivity', f'/api/v1/connectivity/history?region={EX}', '/api/v1/connectivity/stats', f'/api/v1/simple?region={EX}&what=connectivity',
              '/api/v1/insights', '/api/v1/anomalies', '/api/v1/quality?days=7', '/api/v1/latency?days=7', '/api/v1/asof?t=2026-12-20T18:00:00Z', '/api/v1/rules', '/api/v1/guidance', '/api/v1/changelog', '/api/v1/changelog.atom', '/api/v1/openapi.json', '/api/v1/openapi.yaml', '/.well-known/api-catalog', '/api/alerts/']
 ENDPOINTS_NOTE = f'every address here works as written; {EX} is an example region: take yours from /api/v1/regions. /api/alerts/ is the legacy format.'
@@ -1668,8 +1750,9 @@ def openapi():
         '/api/v1/history.csv': {'get': {'summary': 'Alert intervals, CSV; region=all is every region in one file', 'parameters': [P('region', 'region codes, or all for every region', True), P('days', 'look back N days (max 62)'), P('from', 'ISO'), P('to', 'ISO')], 'responses': {'200': {'description': 'text/csv'}}}},
         '/api/v1/archive.csv': {'get': {'summary': 'Every closed alert interval since collection began (2 Nov 2026), all regions, one CSV, rebuilt daily', 'responses': {'200': {'description': 'text/csv'}}}},
         '/api/v1/archive': {'get': {'summary': 'What the archive file holds: from, until, rows, bytes, sha256', 'responses': {'200': {'description': 'JSON'}}}},
-        '/api/v1/internet': {'get': {'summary': 'Officially announced mobile-internet restrictions now, by region (restricted / possible); region=CODE[,CODE] returns those regions whatever their state', 'parameters': [P('region', 'region codes'), P('lang', 'ru or en'), P('watched', '1 lists every watched region')], 'responses': {'200': {'description': 'JSON'}}}},
+        '/api/v1/internet': {'get': {'summary': 'Officially announced mobile-internet restrictions now, by region (restricted / possible); region=CODE[,CODE] returns those regions whatever their state', 'parameters': [P('region', 'region codes'), P('lang', 'ru or en'), P('watched', '1 lists every watched region'), P('days', '0.1-30: adds history, the announced intervals of the last N days, to every returned region')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/internet/history': {'get': {'summary': 'Announced restriction intervals per region (ended_by: rule_end, expired, official_lift, superseded)', 'parameters': [P('region', 'region codes'), P('days', '0.1-30, default 7')], 'responses': {'200': {'description': 'JSON'}}}},
+        '/api/v1/internet/planned': {'get': {'summary': 'Advance official statements about mobile internet on set dates (New Year holidays), by region, hand-checked, with source', 'parameters': [P('region', 'region codes'), P('lang', 'ru or en')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/internet/whitelist': {'get': {'summary': 'Mintsifry white list (services kept reachable during mobile-internet restrictions) by published stage, with source pages; find=TEXT says which stage named it', 'parameters': [P('date', 'YYYY-MM-DD: only stages published by then'), P('find', 'substring of a service name, case-insensitive'), P('lang', 'ru or en')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/internet/stats': {'get': {'summary': 'Hours under announced restrictions and number of announcements per region', 'parameters': [P('days', '0.1-30, default 7')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/connectivity': {'get': {'summary': 'Measured internet connectivity by region (IODA active probing + BGP vs own 7-day baseline): degraded / outage regions; all=1 lists every region', 'parameters': [P('region', 'region codes'), P('lang', 'ru or en'), P('all', '1 lists normal regions too')], 'responses': {'200': {'description': 'JSON'}}}},

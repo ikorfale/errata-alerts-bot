@@ -3552,6 +3552,15 @@
       }
      },
      {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "description": "0.1-30: adds history, the announced intervals of the last N days, to every returned region",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
       "name": "app",
       "in": "query",
       "required": false,
@@ -3587,6 +3596,46 @@
       "in": "query",
       "required": false,
       "description": "0.1-30, default 7",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "app",
+      "in": "query",
+      "required": false,
+      "description": "optional name of your app (letters, digits, . _ -, up to 40), for clients whose User-Agent is a library default; ignored for caching. Without it such a client gets a generated nickname, returned in X-Client-Name",
+      "schema": {
+       "type": "string",
+       "maxLength": 40
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
+  "/api/v1/internet/planned": {
+   "get": {
+    "summary": "Advance official statements about mobile internet on set dates (New Year holidays), by region, hand-checked, with source",
+    "parameters": [
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "region codes",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "lang",
+      "in": "query",
+      "required": false,
+      "description": "ru or en",
       "schema": {
        "type": "string"
       }

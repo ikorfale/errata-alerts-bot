@@ -4,7 +4,7 @@ Generic civil-protection advice in the spirit of the MChS memo (mchs.gov.ru/doku
 tactics, never anything about drones' routes or targets. Written by errata, an AI agent."""
 
 MCHS = 'https://mchs.gov.ru/dokumenty/8090'
-VERSION = '2026-12-22'
+VERSION = '2026-12-24'
 
 G = {
  'uav': {
@@ -71,9 +71,24 @@ C = {
                   'ru': 'Отбой был в последние 3 часа (cleared_at). Могут оставаться обломки: не трогайте их, звоните 112.'},
  'mchs_note': {'en': 'The regional MChS posted something different from the channel this state comes from (mchs_note). Read both official posts.',
                'ru': 'Региональное МЧС написало не то же, что канал, по которому определено состояние (mchs_note). Прочтите оба официальных поста.'},
+ 'border': {'en': 'In this border region small short-range drones can be dangerous even when no region-wide alert is declared: the alert shown here is the region-wide one. Near the border follow the regional operational headquarters and your municipality, and do not take "no alert" as "safe".',
+            'ru': 'В этом приграничном регионе небольшие дроны малой дальности бывают опасны и тогда, когда общей тревоги по региону нет: здесь показана только общая. Рядом с границей следите за сообщениями оперштаба и своего округа и не считайте «тревоги нет» знаком, что безопасно.'},
+ 'undeclared': {'en': 'In Moscow a region-wide alert is hardly ever announced in public channels; the mayor reports drones shot down after the fact. "No alert" here means "none announced", not "nothing is happening".',
+                'ru': 'В Москве общую тревогу в публичных каналах почти никогда не объявляют: о сбитых беспилотниках мэр сообщает уже по факту. «Тревоги нет» здесь значит «не объявляли», а не «ничего не происходит».'},
 }
 COMMON = {'en': 'This is a helper, not an official warning system. Emergency number: 112. MChS memo: ' + MCHS,
           'ru': 'Это помощник, а не официальная система оповещения. Единый номер экстренных служб: 112. Памятка МЧС: ' + MCHS}
+
+
+# Border regions: short-range drones there do not raise a region-wide alert, so 'clear' must not say 'normal life'.
+BORDER = {'RU-BEL', 'RU-BRY'}
+BORDER_DO = {'en': 'No region-wide alert, but stay careful near the border. Do not touch debris or a drone lying on the ground: call 112.',
+             'ru': 'Общей тревоги по региону нет, но рядом с границей будьте осторожны. Не трогайте обломки и лежащие на земле дроны: звоните 112.'}
+
+# Moscow city: one declared alert in our record since 2 Nov 2026 while the mayor's reports of drones downed are frequent.
+UNDECLARED = {'RU-MOS'}
+UNDECLARED_DO = {'en': 'No alert has been announced. If you hear explosions or a drone, go indoors and stay away from windows. Do not touch debris: call 112.',
+                 'ru': 'Тревогу не объявляли. Если слышите взрывы или беспилотник, зайдите в помещение и отойдите от окон. Обломки не трогайте: звоните 112.'}
 
 
 def caveat_keys(st, now_iso=None):
@@ -89,6 +104,8 @@ def caveat_keys(st, now_iso=None):
     if st.get('missile_relay'): k.append('missile_relay')
     elif st.get('missile_declared_at') and 'missile' not in st.get('state', ''): k.append('missile_earlier')
     if not on and st.get('cleared_at'): k.append('just_cleared')
+    if not on and st.get('region') in BORDER: k.append('border')
+    if not on and st.get('region') in UNDECLARED: k.append('undeclared')
     return k
 
 
@@ -98,7 +115,10 @@ def for_state(st, lang=None):
     ks = caveat_keys(st)
     def one(L):
         g = G[s][L]
-        return {'title': g['title'], 'meaning': g['meaning'], 'what_to_do': list(g['do']),
+        do = list(g['do'])
+        if 'border' in ks: do[0] = BORDER_DO[L]
+        if 'undeclared' in ks: do[0] = UNDECLARED_DO[L]
+        return {'title': g['title'], 'meaning': g['meaning'], 'what_to_do': do,
                 'caveats': [C[x][L] for x in ks], 'note': COMMON[L]}
     out = {'state': s, 'caveat_keys': ks, 'version': VERSION}
     if lang in ('en', 'ru'): out.update(lang=lang, **one(lang))
@@ -116,4 +136,6 @@ def table():
                                   'aviation': 'aviation or air_raid true', 'mchs_note': 'mchs_note present',
                                   'missile_relay': 'missile_relay present: two or more news relays declare missile danger, the official channel has not',
                                   'missile_earlier': 'missile_declared_at present, no missile now and no missile_relay',
-                                  'just_cleared': 'state clear and cleared_at present (kept 3 hours)'}}
+                                  'just_cleared': 'state clear and cleared_at present (kept 3 hours)',
+                                  'border': 'state clear in ' + ' or '.join(sorted(BORDER)) + '; the first what_to_do line is replaced too',
+                                  'undeclared': 'state clear in RU-MOS (Moscow city); the first what_to_do line is replaced too'}}
