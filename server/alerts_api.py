@@ -1100,6 +1100,10 @@ def conn_state(r):
     row = (j.get('regions') or {}).get(r)
     if not row: return {'status': 'not_measured'}
     ap, bg = row.get('active_probing') or {}, row.get('bgp') or {}
+    m = ap.get('at') or bg.get('at')   # 25.12: 17-25 Dec the collector's requests failed and week-old values were served as 'normal'
+    if m and row['status'] != 'no_data' and (now() - parse_t(max(ap.get('at') or '', bg.get('at') or ''))).total_seconds() > 5400:
+        return {'status': 'no_data', 'since': None, 'basis': None, 'ratio': None, 'blocks_up': None, 'blocks_normal': None, 'bgp_ratio': None,
+                'measured_at': m, 'reason': 'stale'}
     return {'status': row['status'], 'since': row.get('since'), 'basis': row.get('basis'),
             'ratio': ap.get('ratio'), 'blocks_up': ap.get('value'), 'blocks_normal': ap.get('baseline'),
             'bgp_ratio': bg.get('ratio'), 'measured_at': ap.get('at') or bg.get('at')}
@@ -1121,7 +1125,8 @@ def conn_api(path, q, meta):
             item = {'region': r, 'iso_3166_2': iso_code(r), 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'), **st}
             if L: item['name'] = S.names.get(r, {}).get(L)
             rows.append(item)
-        cnt = {k: sum(1 for x in regs.values() if x.get('status') == k) for k in ('normal', 'degraded', 'outage', 'no_data')}
+        sts = [conn_state(r)['status'] for r in regs]
+        cnt = {k: sts.count(k) for k in ('normal', 'degraded', 'outage', 'no_data')}
         return {**base, 'counts': cnt, 'count': cnt['degraded'] + cnt['outage'], 'regions': rows,
                 'all': '/api/v1/connectivity?all=1'}
     if path == '/api/v1/connectivity/stats':
