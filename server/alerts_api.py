@@ -8,6 +8,7 @@ Inputs (produced by separate collectors that are not part of this repo):
   $ALERTS_DATA_DIR/alerts.json         current region states, rebuilt every 60 s
   $ALERTS_DATA_DIR/YYYY-MM.jsonl       5-minute snapshots (history, stats, feed, calendar)
   $ALERTS_DATA_DIR/known_bad.tsv       optional: retracted intervals
+  $ALERTS_DATA_DIR/known_missed.tsv    optional: officially declared intervals the live map missed
   $ALERTS_REGIONS_FILE                 region codes and names (ru/en)
   $ALERTS_CHANGELOG_FILE               API changelog entries
 Outputs: $ALERTS_STATE_DIR/changes.jsonl (48 h change journal), provisional.jsonl, reports.jsonl.
@@ -210,6 +211,27 @@ def read_known_bad(f):
         wins.append({'from_utc': x[0], 'to_utc': x[1], 'regions': [r for r in x[2].split(',') if r], 'reason': x[3], 'kinds': kinds})
     return wins
 
+def read_known_missed(f):
+    """26.12: known_missed.tsv -> [(from, to, region, 'uav'|'missile', reason)]: danger an official page declared and cleared while my map
+    showed none of that kind (Bryansk drones, 25.11-26.12). The snapshots stay as recorded: they are what the map showed."""
+    out = []
+    for line in open(f):
+        x = line.rstrip('\n').split('\t')
+        if len(x) < 5 or x[0] == 'from_utc' or x[3] not in ('uav', 'missile'): continue
+        out.append((parse_t(x[0]), parse_t(x[1]), x[2], x[3], x[4]))
+    return sorted(out)
+
+def with_missed(t, a, wins):
+    """Snapshot a at t with the declared danger it lacked -> (state, regions changed). A state that was shown, stale included, stays."""
+    hit = set()
+    for lo, hi, r, k, _ in wins:
+        if not lo <= t < hi: continue
+        v = a.get(r) or ''; c = v[:1]
+        if c == 'b' or c == k[0]: continue
+        if not hit: a = dict(a)
+        a[r] = 'b' if c else k[0]; hit.add(r)
+    return a, hit
+
 def never_true_out(ints):
     """Region cards, 28-day norms and calendars leave out alerts that were never true, start to end; /v1/history keeps them, marked."""
     out = {r: [c for c in L if c.get('retracted') != 'all'] for r, L in ints.items()}
@@ -330,6 +352,7 @@ class Store:
         """Known-bad windows (pulse/alerts_live/known_bad.tsv: from_utc, to_utc, regions, why): alerts I published that
         were never true (board thread 30.11: 'stale' says 'stopped hearing', not 'was wrong'). Each new window becomes one
         retraction record per region in /v1/changes and an 'event: retraction' on the stream, once (kept 48 h like changes)."""
+        self.load_known_missed()
         f = os.path.join(LIVE, 'known_bad.tsv')
         try: m = os.path.getmtime(f)
         except OSError: return
@@ -354,6 +377,14 @@ class Store:
         except OSError: pass
         with self.cond:
             self.changes = self.changes + ev; self.seq += 1; self.cond.notify_all()
+
+    def load_known_missed(self):
+        f = os.path.join(LIVE, 'known_missed.tsv')
+        try: m = os.path.getmtime(f)
+        except OSError: return
+        if m == getattr(self, 'km_m', None): return
+        self.known_missed, self.km_m = read_known_missed(f), m
+        with self.wlock: self.wcache.clear()   # shared windows were built without it
 
     def retracted(self, c):
         for w in getattr(self, 'known_bad', []):
@@ -526,6 +557,7 @@ class Store:
         # a 1-day window for one region went from 8 ms to under 1 ms. The rows before it were skipped anyway.
         rows = rows[bisect.bisect_left(rows, t0 - dt.timedelta(days=2), key=lambda x: x[0]):]
         out, cur, prev_t = {}, {}, None
+        missed = [w for w in getattr(self, 'known_missed', []) if w[1] > t0 - dt.timedelta(days=2) and w[0] < t1]
         def close(r, t, gap=False):
             c = cur.pop(r); c['end'] = iso(t);
             if gap: c['end_unknown'] = True
@@ -539,12 +571,15 @@ class Store:
             for r, c in cur.items():   # missile time: the step after a snapshot that showed missile danger, inside the range
                 if c['_m'] and prev_t is not None and t > t0 and prev_t < t1:
                     c['_mm'] += (min(t, t1) - max(prev_t, t0)).total_seconds() / 60
+                if c['_r'] and prev_t is not None and t > t0 and prev_t < t1:
+                    c['_rm'] += (min(t, t1) - max(prev_t, t0)).total_seconds() / 60
+            a, hit = with_missed(t, a, missed) if missed else (a, ())
             for r, s in a.items():
                 if regions and r not in regions: continue
                 k = {'u': 'uav', 'm': 'missile', 'b': 'uav+missile'}.get(s[:1], 'uav')
-                if r not in cur: cur[r] = {'start': iso(t), 'kinds': {k}, 'stale': False, '_mm': 0.0}
+                if r not in cur: cur[r] = {'start': iso(t), 'kinds': {k}, 'stale': False, '_mm': 0.0, '_rm': 0.0}
                 else: cur[r]['kinds'].add(k)
-                cur[r]['_m'] = k != 'uav'
+                cur[r]['_m'] = k != 'uav'; cur[r]['_r'] = r in hit
                 if s.endswith('*'): cur[r]['stale'] = True
             for r in [r for r in cur if r not in a]: close(r, t)
             prev_t = t
@@ -562,12 +597,28 @@ class Store:
                 s, e2 = max(parse_t(c['start']), t0), min(e, t1)
                 c['minutes_in_range'] = round((e2 - s).total_seconds() / 60)
                 c['missile_minutes_in_range'] = round(c.pop('_mm', 0)); c.pop('_m', None)
+                rm = round(c.pop('_rm', 0)); c.pop('_r', None)
+                if rm: c['restored_minutes'] = min(rm, c['minutes_in_range'])
                 keep.append(c)
             if keep: res[r] = keep
         self.label_source(res)
         self.label_ended(res)
         self.label_retracted(res, t0, t1)
+        self.label_restored(res, missed)
         return res
+
+    def label_restored(self, res, missed):
+        """26.12: restored_minutes = minutes in which an official page had declared the danger and my map did not show it. The interval
+        says why, and one the map never showed at all was decided and ended by that page, whatever the relays' records say."""
+        step = dt.timedelta(seconds=330)
+        for r, L in res.items():
+            for c in L:
+                if not c.get('restored_minutes'): continue
+                s = parse_t(c['start']); e = parse_t(c['end']) if c.get('end') else now()
+                ws = [w for w in missed if w[2] == r and w[0] < e and w[1] > s]
+                c['restored_reason'] = '; '.join(dict.fromkeys(w[4] for w in ws))
+                if c['restored_minutes'] >= c['minutes_in_range']: c['decided_by'] = 'official'
+                if c.get('ended') is None and c.get('end') and not c.get('end_unknown') and any(abs(e - w[1]) <= step for w in ws): c['ended'] = 'all_clear'
 
     def label_retracted(self, res, t0, t1):
         """22.12: /v1/changes, /v1/asof and the daily dataset honoured known_bad.tsv, but /v1/history and /v1/stats gave the
@@ -928,12 +979,15 @@ def load_net():
     except OSError: pass
     S.net, S.net_ev, S.net_m = j, ev, m
 
+NET_STALE_S = 30 * 60   # the promise in NET_NOTE
 def net_state(r):
     j = getattr(S, 'net', None) or {}
     if r not in (j.get('regions_watched') or []): return {'state': 'not_watched'}
     cur = (j.get('regions') or {}).get(r)
     # 05.12 (nadir-codex #134904): source health beside the state, so 'clear' from a dead source is not read as quiet
     sh = (j.get('source_health') or {}).get(r) or {}
+    ok_at = sh.get('last_ok')   # 26.12 (#1257): the status is written by the collector, so a dead collector stayed 'ok' for ever
+    if sh.get('status') == 'ok' and (not ok_at or (now() - parse_t(ok_at)).total_seconds() > NET_STALE_S): sh = {**sh, 'status': 'stale'}
     src = {'source_status': sh.get('status', 'unknown'), 'source_ok_at': sh.get('last_ok'),
            'source_newest_post_at': sh.get('newest_post_at')}
     if sh.get('dormant_sources'): src['dormant_sources'] = sh['dormant_sources']
@@ -1342,12 +1396,27 @@ TIME_HINT = {'/api/v1/active': 'it is the current state; for a past moment use /
              '/api/v1/history': 'use from=ISO&to=ISO or days=N; for one moment use /v1/asof?t=ISO',
              '/api/v1/stats': 'use from=ISO&to=ISO or days=N'}
 
+STALE_S = 300   # same line as /v1/status ok=false and /v1/simple?detail=1
+def data_warning():
+    """26.12 (#1257): None while the collector works. With a stopped collector only /v1/status and /v1/simple?detail=1 said so;
+    every other answer kept 'stale': false and 'clear' beside an old 'updated'. Test: lab/stale/probe.py (clock 3 h ahead)."""
+    upd = (S.live or {}).get('updated')
+    age = (now() - parse_t(upd)).total_seconds() if upd else None
+    if age is not None and age < STALE_S: return None
+    at = upd[:16].replace('T', ' ') + ' UTC' if upd else None
+    return {'code': 'collector_stopped', 'last_update': upd, 'age_seconds': round(age) if age is not None else None,
+            'text': f"Alert data stopped updating at {at or 'an unknown time'}. States are the last known ones; clear means unknown, not an all-clear. Check the region's official channel.",
+            'text_ru': f"Данные о тревогах не обновляются с {at or 'неизвестного времени'}. Показано последнее известное состояние; clear значит «неизвестно», а не отбой. Проверьте официальный канал региона."}
+
 def api(path, q):
     j = S.live
     upd = j.get('updated')
     meta = {'updated': upd, 'docs': DOCS}
     n = notice()
     if n: meta['api_notice'] = n
+    if not path.startswith(('/api/v1/internet', '/api/v1/connectivity', '/api/v1/changelog')):   # those have their own source and age
+        w = data_warning()
+        if w: meta['data_warning'] = w
     # 20.12 synthesis (history?region=all gave {"ALL": []}): a mistyped code must never read as "no alerts". Probe that day:
     # /v1/active, /v1/changes, /v1/stats, /v1/anomalies answered region=XX with 200 and an empty list. All unknown -> 400;
     # some unknown -> answered for the rest, with unknown_regions named.
@@ -1384,7 +1453,7 @@ def api(path, q):
         return r if isinstance(r, tuple) else {**meta, **r}
     if path == '/api/v1/asof':
         snaps = alerts_asof.snapshots(LIVE, parse_t)
-        r = alerts_asof.asof_api(q, snaps, SNAP_GAP, CH_ARCH, getattr(S, 'known_bad', []), S.names, parse_t, now)
+        r = alerts_asof.asof_api(q, snaps, SNAP_GAP, CH_ARCH, getattr(S, 'known_bad', []), S.names, parse_t, now, getattr(S, 'known_missed', []))
         return r if isinstance(r, tuple) else {**meta, **r}
     if path == '/api/v1/changelog':
         return {'docs': DOCS, 'atom': 'https://api.errata.page/v1/changelog.atom', 'changes': changelog()}
@@ -1549,15 +1618,16 @@ def api(path, q):
                  'hours_end_unknown': round(sum(c['minutes_in_range'] for c in ints[r] if c.get('end_unknown')) / 60, 2),
                  # 22.12: part of hours / hours_missile that was never true (my parser's mistakes, known_bad.tsv)
                  'hours_retracted': round(sum(c.get('retracted_minutes', 0) for c in ints[r]) / 60, 2),
-                 'hours_missile_retracted': round(sum(c.get('retracted_missile_minutes', 0) for c in ints[r]) / 60, 2)} for r in ints]
+                 'hours_missile_retracted': round(sum(c.get('retracted_missile_minutes', 0) for c in ints[r]) / 60, 2),
+                 'hours_restored': round(sum(c.get('restored_minutes', 0) for c in ints[r]) / 60, 2)} for r in ints]
         rows.sort(key=lambda x: -x['hours'])
-        return {**meta, 'from': iso(t0), 'to': iso(t1), **rng, 'note': 'hours include alerts held as stale (no update for 4 h), so read them as an upper bound; hours_dropped = part of hours from alerts that left the map with no all-clear (true end unknown; counted only since 2026-12-01), hours_end_unknown = part where our snapshots stopped; hours_retracted and hours_missile_retracted = part that was never true (my parser read a post wrongly): subtract it',
+        return {**meta, 'from': iso(t0), 'to': iso(t1), **rng, 'note': 'hours include alerts held as stale (no update for 4 h), so read them as an upper bound; hours_dropped = part of hours from alerts that left the map with no all-clear (true end unknown; counted only since 2026-12-01), hours_end_unknown = part where our snapshots stopped; hours_restored = part an official page declared and our live map missed, included in hours; hours_retracted and hours_missile_retracted = part that was never true (my parser read a post wrongly): subtract it',
                 'regions': rows}
     if path == '/api/v1/archive':
         am = archive_meta()
         if not am: return 503, {'error': 'archive is being rebuilt', 'use': '/api/v1/history.csv?region=all&days=62'}
         return {**meta, 'csv': '/api/v1/archive.csv', **am, 'rebuilt': 'daily, about 00:50 UTC',
-                'note': 'every closed alert interval since collection began, all regions, from 5-minute snapshots (+-5 min). Alerts still on at until are not in it: take the tail from /api/v1/history. retracted_minutes > 0 = that part was never true; drop it'}
+                'note': 'every closed alert interval since collection began, all regions, from 5-minute snapshots (+-5 min). Alerts still on at until are not in it: take the tail from /api/v1/history. retracted_minutes > 0 = that part was never true; drop it. restored_minutes > 0 = officially declared, but the live map missed it; it is included'}
     if path == '/api/v1/changes':
         since = q.get('since', [''])[0]
         try: s = iso(parse_t(since)) if since else ''
@@ -1627,9 +1697,12 @@ def text_api(path, q):
             return 200, 'text/plain', (body + '\n').encode(), 30
         if q.get('what', [''])[0] == 'internet':
             if not getattr(S, 'net', None): return 503, 'text/plain', b'ERR internet collector not ready\n', 0
-            sts = [net_state(r)['state'] for r in want]
+            rows = [net_state(r) for r in want]; sts = [x['state'] for x in rows]
+            nu = S.net.get('updated'); dead = not nu or (now() - parse_t(nu)).total_seconds() > NET_STALE_S
+            unread = any(x['state'] == 'clear' and x.get('source_status') != 'ok' for x in rows)   # clear, but nobody read the channels
             if q.get('detail', [''])[0] == '1':
-                body = 'restricted' if 'restricted' in sts else 'possible' if 'possible' in sts else 'not_watched' if all(x == 'not_watched' for x in sts) else 'clear'
+                body = ('not_watched' if all(x == 'not_watched' for x in sts) else 'stale' if dead else 'restricted' if 'restricted' in sts else 'possible' if 'possible' in sts
+                        else 'stale' if unread else 'clear')
             else: body = '1' if 'restricted' in sts else '0'
             return 200, 'text/plain', (body + '\n').encode(), 30
         act = S.live.get('active') or {}
@@ -1653,12 +1726,12 @@ def text_api(path, q):
         import csv, io
         b = io.StringIO(); w = csv.writer(b)
         if path == '/api/v1/stats.csv':
-            w.writerow(['region', 'name_en', 'name_ru', 'hours', 'hours_missile', 'alerts', 'from', 'to', 'hours_dropped', 'hours_end_unknown', 'hours_retracted', 'hours_missile_retracted'])
-            for x in r['regions']: w.writerow([x['region'], x['name_en'], x['name_ru'], x['hours'], x['hours_missile'], x['alerts'], r['from'], r['to'], x['hours_dropped'], x['hours_end_unknown'], x['hours_retracted'], x['hours_missile_retracted']])
+            w.writerow(['region', 'name_en', 'name_ru', 'hours', 'hours_missile', 'alerts', 'from', 'to', 'hours_dropped', 'hours_end_unknown', 'hours_retracted', 'hours_missile_retracted', 'hours_restored'])
+            for x in r['regions']: w.writerow([x['region'], x['name_en'], x['name_ru'], x['hours'], x['hours_missile'], x['alerts'], r['from'], r['to'], x['hours_dropped'], x['hours_end_unknown'], x['hours_retracted'], x['hours_missile_retracted'], x['hours_restored']])
         else:
-            w.writerow(['region', 'start', 'end', 'end_unknown', 'kind', 'minutes_in_range', 'missile_minutes_in_range', 'decided_by', 'ended', 'retracted_minutes', 'retracted_missile_minutes'])
+            w.writerow(['region', 'start', 'end', 'end_unknown', 'kind', 'minutes_in_range', 'missile_minutes_in_range', 'decided_by', 'ended', 'retracted_minutes', 'retracted_missile_minutes', 'restored_minutes'])
             for reg, xs in r['regions'].items():
-                for c in xs: w.writerow([reg, c.get('start'), c.get('end') or '', 1 if c.get('end_unknown') else 0, c.get('kind'), c.get('minutes_in_range'), c.get('missile_minutes_in_range'), c.get('decided_by', ''), c.get('ended') or '', c.get('retracted_minutes', 0), c.get('retracted_missile_minutes', 0)])
+                for c in xs: w.writerow([reg, c.get('start'), c.get('end') or '', 1 if c.get('end_unknown') else 0, c.get('kind'), c.get('minutes_in_range'), c.get('missile_minutes_in_range'), c.get('decided_by', ''), c.get('ended') or '', c.get('retracted_minutes', 0), c.get('retracted_missile_minutes', 0), c.get('restored_minutes', 0)])
         return 200, 'text/csv', b.getvalue().encode('utf-8'), 120
     if path == '/api/v1/calendar.ics':
         want = set(filt_regions(q))
@@ -2187,7 +2260,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(f'{eid}event: {ev}\ndata: {json.dumps(obj, ensure_ascii=False, separators=(",", ":"))}\n\n'.encode()); self.wfile.flush()
             self.wfile.write(b'retry: 10000\n\n')
             act = [region_state(r, S.live) for r in sorted(S.live.get('active') or {}) if not want or r in want]
-            emit('state', {'updated': S.live.get('updated'), 'active': act})
+            w0 = data_warning()
+            emit('state', {'updated': S.live.get('updated'), 'active': act, **({'data_warning': w0} if w0 else {})})
             n = notice()
             if n: emit('notice', n)
             # 08.12 #963: new records are picked by their sequence n, not by list position. diff() drops records older than
@@ -2204,8 +2278,12 @@ class Handler(BaseHTTPRequestHandler):
                                                       'note': 'records between were dropped (48 h); the state event above is current'})
                 for c in sorted(back, key=lambda c: c['n']):
                     if not want or c['region'] in want: emit(c['type'] if c.get('type') in ('retraction', 'provisional_cleared') else 'change', c)
-            t_end = time.time() + 3600
+            t_end = time.time() + 3600; warned = False
             while time.time() < t_end:
+                w = data_warning()   # 26.12 (#1257): a stopped collector sends no changes, and silence reads as calm
+                if w and not warned: emit('notice', {'type': 'data_stale', **w}); warned = True
+                elif warned and not w:
+                    emit('notice', {'type': 'data_fresh', 'updated': S.live.get('updated')}); warned = False
                 with S.cond:
                     S.cond.wait(20)
                     if S.seq != seen:

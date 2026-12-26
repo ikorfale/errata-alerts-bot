@@ -8,8 +8,8 @@ spec = importlib.util.spec_from_file_location('alerts_api', os.path.join(os.path
 api = importlib.util.module_from_spec(spec); spec.loader.exec_module(api)
 
 def run(lei=None):
-    S = api.S = api.Store.__new__(api.Store); S.lock = threading.Lock(); S.cond = threading.Condition(); S.seq = 0
-    api.notice = lambda: None; S.live = {'updated': 'x', 'active': {}}
+    S = api.S = api.Store.__new__(api.Store); S.lock = threading.Lock(); S.cond = threading.Condition(); S.seq = 0; S.names = {}
+    api.notice = lambda: None; S.live = {'updated': api.iso(api.now()), 'active': {}}
     rec = lambda n: {'at': '2026-12-%02dT00:00:00Z' % n, 'region': 'R%d' % n, 'from': 'clear', 'to': 'uav', 'n': n}
     S.changes = [rec(i) for i in range(1, 6)]
     class H: pass

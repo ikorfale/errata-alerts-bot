@@ -79,9 +79,11 @@ TOOLS = [
 
 class ToolError(Exception): pass
 
+SURE = 0.8   # 26.12: at 0.6 'active' was Tver and 'drone' was Voronezh; a state is given only for a close spelling, 0.6 is for suggestions
+
 def _words(s): return [w for w in re.split(r'[\s\-.,()]+', s.lower()) if w]
 
-def find(query, names, k=5):
+def find(query, names, k=5, cutoff=0.6):
     q = str(query or '').strip()
     if not q: return []
     c = re.sub(r'[^A-Z0-9-]', '', q.upper())
@@ -102,13 +104,15 @@ def find(query, names, k=5):
         for r, n in names.items():
             for v in (n.get('en'), n.get('ru')):
                 if v: allnames[v.lower()] = r
-        hits = list(dict.fromkeys(allnames[m] for m in difflib.get_close_matches(ql, list(allnames), n=k, cutoff=0.6)))
+        hits = list(dict.fromkeys(allnames[m] for m in difflib.get_close_matches(ql, list(allnames), n=k, cutoff=cutoff)))
     return hits[:k]
 
 def one_region(arg, names):
-    hits = find(arg, names)
+    hits = find(arg, names, cutoff=SURE)
     if len(hits) == 1: return hits[0]
-    if not hits: raise ToolError(f'no region matches {arg!r}; use find_region or a code like RU-KRS')
+    if not hits:
+        near = find(arg, names)
+        raise ToolError(f'no region matches {arg!r}' + ('; did you mean ' + ' or '.join(f'{r} ({names[r].get("en")})' for r in near) + '?' if near else '') + '; use find_region or a code like RU-KRS')
     raise ToolError(f'{arg!r} matches several regions: ' + ', '.join(f'{r} ({names[r].get("en")})' for r in hits) + '; pass the code')
 
 def strip(d, lang):
@@ -142,11 +146,11 @@ def call(name, a, ctx):
         iv = (d.get('regions') or {}).get(r, [])
         return {'region': r, 'name_en': names[r].get('en'), 'name_ru': names[r].get('ru'), 'from': d.get('from'), 'to': d.get('to'),
                 'alerts': len(iv), 'hours': round(sum(c.get('minutes_in_range', 0) for c in iv) / 60, 2),
-                'intervals': iv[-200:], 'precision': d.get('precision'), **{k: d[k] for k in ('data_since', 'partial_range', 'clamped') if k in d}}
+                'intervals': iv[-200:], 'precision': d.get('precision'), **{k: d[k] for k in ('data_since', 'partial_range', 'clamped', 'data_warning') if k in d}}
     if name == 'rank_regions_by_alert_hours':
         days = min(max(float(a.get('days') or 7), 0.1), 62); top = min(max(int(a.get('top') or 20), 1), 100)
         d = get('/api/v1/stats', {'days': [str(days)]})
-        return {'from': d.get('from'), 'to': d.get('to'), 'note': d.get('note'), 'regions': d.get('regions', [])[:top]}
+        return {'from': d.get('from'), 'to': d.get('to'), 'note': d.get('note'), 'regions': d.get('regions', [])[:top], **{k: d[k] for k in ('data_warning',) if k in d}}
     if name == 'find_region':
         hits = find(a.get('query'), names, 8)
         return {'matches': [{'code': r, 'iso_3166_2': {'RU-MOS': 'RU-MOW', 'RU-MOW': 'RU-MOS'}.get(r, r),
@@ -168,7 +172,7 @@ def call(name, a, ctx):
         return {k: v for k, v in r.items() if k not in ('docs', 'api_notice', 'insight')}
     if name == 'get_service_status':
         d = get('/api/v1/status')
-        return {k: d.get(k) for k in ('updated', 'ok', 'age_seconds', 'refresh_seconds', 'regions_active', 'history_from')}
+        return {k: d.get(k) for k in ('updated', 'ok', 'age_seconds', 'refresh_seconds', 'regions_active', 'history_from')} | {k: d[k] for k in ('data_warning',) if k in d}
     raise KeyError(name)
 
 def rpc_error(id_, code, msg): return {'jsonrpc': '2.0', 'id': id_, 'error': {'code': code, 'message': msg}}

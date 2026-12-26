@@ -78,7 +78,7 @@ def route(text, names):
     region = None
     for cand in ([' '.join(words)] if words else []) + [' '.join(words[i:i + 2]) for i in range(len(words) - 1)] + words:
         if len(cand) < 3: continue
-        hits = M.find(cand, names)
+        hits = M.find(cand, names, cutoff=M.SURE)   # 26.12: 'active alerts' answered 'Tver: no alert'
         if len(hits) == 1: region = hits[0]; break
     if not region and re.search(r'\bwhere\b|\bactive\b|\blist\b|all regions|right now|где|какие регион|список|активн', tl):
         return 'list_active_alerts', {'lang': lang}
@@ -92,6 +92,11 @@ ST = {'en': {'clear': 'no alert', 'uav': 'UAV danger', 'missile': 'missile dange
       'ru': {'clear': 'тревоги нет', 'uav': 'беспилотная опасность', 'missile': 'ракетная опасность', 'uav+missile': 'беспилотная и ракетная опасность'}}
 
 def summary(skill, d, lang):
+    w = d.get('data_warning') if isinstance(d, dict) else None   # 26.12: said first, before a 'no region has an alert'
+    s = _summary(skill, d, lang)
+    return f"{w['text_ru' if lang == 'ru' else 'text']} {s}" if w else s
+
+def _summary(skill, d, lang):
     ru = lang == 'ru'; st = ST[lang]
     if skill == 'get_region_alert':
         s = f"{d.get('name') or d.get('region')}: {st.get(d.get('state'), d.get('state'))}"

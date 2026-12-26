@@ -118,7 +118,7 @@ def _bad_at(known_bad, r, t_iso):
     return None
 
 
-def asof_api(q, snaps, snap_gap, arch_path, known_bad, names, parse_t, now):
+def asof_api(q, snaps, snap_gap, arch_path, known_bad, names, parse_t, now, known_missed=()):
     """snaps: snapshots() rows [(data time, recorder ts, {region: 'u'|'m'|'b'[*]})]; known_bad: [{from_utc, to_utc,
     regions, reason, kinds}] from known_bad.tsv."""
     raw = q.get('t', q.get('at', ['']))[0]
@@ -192,4 +192,8 @@ def asof_api(q, snaps, snap_gap, arch_path, known_bad, names, parse_t, now):
     if mode == 'snapshot' and complete and st >= complete:
         res['archive_gap'] = [{k: g[k] for k in ('from', 'to')} for g in gap_in(st, t)]
     if late: res['late_records'] = sorted(late)
+    # 26.12: declared by an official page at t, not shown by the map then (the state above stays what was shown)
+    miss = [{'region': r, 'kind': k, 'declared_from': iso(lo), 'declared_until': iso(hi), 'reason': why} for lo, hi, r, k, why in known_missed or ()
+            if lo <= t < hi and (not want or r in want) and k not in state.get(r, {}).get('state', 'clear')]
+    if miss: res['missed_then'] = miss
     return res

@@ -36,14 +36,14 @@ def build(store, days=7, now_utc=None, arch=ARCH):
         o_since = getattr(store, 'o_since', None); kb = list(getattr(store, 'known_bad', []) or [])
     R = {}
     def reg(r): return R.setdefault(r, {'alert_min': 0.0, 'official_min': 0.0, 'relay_min': 0.0, 'mixed_min': 0.0,
-                                         'stale_min': 0.0, 'dark_min': 0.0, 'dark_alert_min': 0.0, 'gap_ends': 0, 'retracted_min': 0.0,
+                                         'stale_min': 0.0, 'dark_min': 0.0, 'dark_alert_min': 0.0, 'gap_ends': 0, 'retracted_min': 0.0, 'restored_min': 0.0,
                                          'onsets': 0, 'all_clear': 0, 'dropped': 0, 'ended_stale': 0, 'stale_dropped': 0, 'retractions': 0,
                                          '_lag_on': [], '_lag_off': []})
     # 1. hours and who decided them
     for r, L in ints.items():
         x = reg(r)
         for c in L:
-            m = c.get('minutes_in_range', 0); x['alert_min'] += m
+            m = c.get('minutes_in_range', 0); x['alert_min'] += m; x['restored_min'] += c.get('restored_minutes', 0)
             x[{'official': 'official_min', 'relay': 'relay_min'}.get(c.get('decided_by'), 'mixed_min')] += m
             if c.get('end_unknown'): x['gap_ends'] += 1
             s = max(_p(c['start']), t0); e = min(_p(c['end']) if c.get('end') else now_utc, now_utc)
@@ -96,7 +96,7 @@ def build(store, days=7, now_utc=None, arch=ARCH):
                'official_share': round(x['official_min'] / am, 2) if am >= 1 else None,
                'stale_hours': _h(x['stale_min']), 'stale_share': round(x['stale_min'] / am, 2) if am >= 1 else None,
                'source_dark_hours': _h(x['dark_min']), 'snapshot_gap_ends': x['gap_ends'],
-               'retracted_hours': _h(x['retracted_min']), 'retractions': x['retractions'],
+               'retracted_hours': _h(x['retracted_min']), 'restored_hours': _h(x['restored_min']), 'retractions': x['retractions'],
                'onsets': x['onsets'], 'ended_all_clear': x['all_clear'], 'ended_dropped': x['dropped'],
                'ended_while_stale': x['ended_stale'], 'ended_while_stale_dropped': x['stale_dropped'],
                'all_clear_share': round(x['all_clear'] / ends, 2) if ends else None,
@@ -132,6 +132,7 @@ def build(store, days=7, now_utc=None, arch=ARCH):
             'stale_hours': 'hours shown as on although the deciding source gave no update for 4 h; an upper bound on time we did not really know. For an official channel that announces a long regime once and then holds it, stale often means a long quiet regime, not a lost source',
             'source_dark_hours': 'hours the deciding official channel could not be read (unparsed or unreachable); relays decided meanwhile. Tracked only since source_dark_tracked_from',
             'snapshot_gap_ends': 'intervals cut by a hole of 15+ min in our own snapshots (end_unknown), not by an all-clear',
+            'restored_hours': 'alert hours an official page declared and the live map missed, added to history later',
             'retracted_hours': 'alert hours inside windows I later published as never true (/v1/changes retraction)',
             'ended_all_clear / ended_dropped': 'from the change archive: ended by an all-clear word, or the alert simply disappeared from the source',
             'collector_lag_min_median': 'median minutes from the official post time (posted_at) to the moment this API recorded the onset',

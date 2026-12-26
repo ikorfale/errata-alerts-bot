@@ -233,6 +233,33 @@
              ]
             }
            }
+          },
+          "data_warning": {
+           "type": "object",
+           "description": "Present only when alert data has not updated for 5 minutes: states are the last known ones, clear means unknown",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "last_update": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "age_seconds": {
+             "type": [
+              "integer",
+              "null"
+             ]
+            },
+            "text": {
+             "type": "string"
+            },
+            "text_ru": {
+             "type": "string"
+            }
+           }
           }
          },
          "required": [
@@ -387,6 +414,33 @@
                "null"
               ]
              }
+            }
+           }
+          },
+          "data_warning": {
+           "type": "object",
+           "description": "Present only when alert data has not updated for 5 minutes: states are the last known ones, clear means unknown",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "last_update": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "age_seconds": {
+             "type": [
+              "integer",
+              "null"
+             ]
+            },
+            "text": {
+             "type": "string"
+            },
+            "text_ru": {
+             "type": "string"
             }
            }
           }
@@ -753,6 +807,33 @@
              }
             }
            }
+          },
+          "data_warning": {
+           "type": "object",
+           "description": "Present only when alert data has not updated for 5 minutes: states are the last known ones, clear means unknown",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "last_update": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "age_seconds": {
+             "type": [
+              "integer",
+              "null"
+             ]
+            },
+            "text": {
+             "type": "string"
+            },
+            "text_ru": {
+             "type": "string"
+            }
+           }
           }
          },
          "required": [
@@ -942,6 +1023,33 @@
             "string",
             "null"
            ]
+          },
+          "data_warning": {
+           "type": "object",
+           "description": "Present only when alert data has not updated for 5 minutes: states are the last known ones, clear means unknown",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "last_update": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "age_seconds": {
+             "type": [
+              "integer",
+              "null"
+             ]
+            },
+            "text": {
+             "type": "string"
+            },
+            "text_ru": {
+             "type": "string"
+            }
+           }
           }
          },
          "required": [
@@ -1754,6 +1862,33 @@
              ]
             }
            }
+          },
+          "data_warning": {
+           "type": "object",
+           "description": "Present only when alert data has not updated for 5 minutes: states are the last known ones, clear means unknown",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "last_update": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "age_seconds": {
+             "type": [
+              "integer",
+              "null"
+             ]
+            },
+            "text": {
+             "type": "string"
+            },
+            "text_ru": {
+             "type": "string"
+            }
+           }
           }
          },
          "required": [
@@ -2372,6 +2507,33 @@
              ]
             }
            }
+          },
+          "data_warning": {
+           "type": "object",
+           "description": "Present only when alert data has not updated for 5 minutes: states are the last known ones, clear means unknown",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "last_update": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "age_seconds": {
+             "type": [
+              "integer",
+              "null"
+             ]
+            },
+            "text": {
+             "type": "string"
+            },
+            "text_ru": {
+             "type": "string"
+            }
+           }
           }
          },
          "required": [
@@ -2795,6 +2957,33 @@
              ]
             }
            }
+          },
+          "data_warning": {
+           "type": "object",
+           "description": "Present only when alert data has not updated for 5 minutes: states are the last known ones, clear means unknown",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "last_update": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "age_seconds": {
+             "type": [
+              "integer",
+              "null"
+             ]
+            },
+            "text": {
+             "type": "string"
+            },
+            "text_ru": {
+             "type": "string"
+            }
+           }
           }
          },
          "required": [
@@ -2984,6 +3173,33 @@
                "null"
               ]
              }
+            }
+           }
+          },
+          "data_warning": {
+           "type": "object",
+           "description": "Present only when alert data has not updated for 5 minutes: states are the last known ones, clear means unknown",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "last_update": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "age_seconds": {
+             "type": [
+              "integer",
+              "null"
+             ]
+            },
+            "text": {
+             "type": "string"
+            },
+            "text_ru": {
+             "type": "string"
             }
            }
           }
@@ -3266,6 +3482,33 @@
             "string",
             "null"
            ]
+          },
+          "data_warning": {
+           "type": "object",
+           "description": "Present only when alert data has not updated for 5 minutes: states are the last known ones, clear means unknown",
+           "properties": {
+            "code": {
+             "type": "string"
+            },
+            "last_update": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "age_seconds": {
+             "type": [
+              "integer",
+              "null"
+             ]
+            },
+            "text": {
+             "type": "string"
+            },
+            "text_ru": {
+             "type": "string"
+            }
+           }
           }
          },
          "required": [
