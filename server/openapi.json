@@ -30,7 +30,7 @@
       "name": "region",
       "in": "query",
       "required": false,
-      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions); exact region or capital names in Russian or English also work, e.g. Kursk",
       "schema": {
        "type": "string"
       }
@@ -412,7 +412,7 @@
       "name": "region",
       "in": "query",
       "required": false,
-      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions); exact region or capital names in Russian or English also work, e.g. Kursk",
       "schema": {
        "type": "string"
       }
@@ -773,7 +773,7 @@
   },
   "/api/v1/locate": {
    "get": {
-    "summary": "The region a point lies in: give lat and lon (WGS84 decimal degrees) and get region code, names, state and since, plus near_border (regions whose outline is within 3 km; outlines are simplified to ~0.5 km). A point just off the coast (<=2 km) gets the nearest region with match=nearest_outline; farther is 404 with the nearest regions",
+    "summary": "The region a point lies in: give lat and lon (WGS84 decimal degrees) and get region code, names, state and since, plus near_border (regions whose outline is within 3 km; outlines are simplified to ~0.3 km). A point just off the coast (<=2 km) gets the nearest region with match=nearest_outline; farther is 404 with the nearest regions",
     "parameters": [
      {
       "name": "lat",
@@ -2844,7 +2844,7 @@
       "name": "region",
       "in": "query",
       "required": false,
-      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions); exact region or capital names in Russian or English also work, e.g. Kursk",
       "schema": {
        "type": "string"
       }
@@ -3082,7 +3082,7 @@
       "name": "region",
       "in": "query",
       "required": false,
-      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions); exact region or capital names in Russian or English also work, e.g. Kursk",
       "schema": {
        "type": "string"
       }
@@ -3288,7 +3288,7 @@
       "name": "region",
       "in": "query",
       "required": false,
-      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions); exact region or capital names in Russian or English also work, e.g. Kursk",
       "schema": {
        "type": "string"
       }
@@ -3395,7 +3395,7 @@
       "name": "region",
       "in": "query",
       "required": false,
-      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions); exact region or capital names in Russian or English also work, e.g. Kursk",
       "schema": {
        "type": "string"
       }
@@ -3942,7 +3942,7 @@
       "name": "region",
       "in": "query",
       "required": false,
-      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions); exact region or capital names in Russian or English also work, e.g. Kursk",
       "schema": {
        "type": "string"
       }
@@ -4013,7 +4013,7 @@
       "name": "region",
       "in": "query",
       "required": false,
-      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions); exact region or capital names in Russian or English also work, e.g. Kursk",
       "schema": {
        "type": "string"
       }
@@ -4071,7 +4071,7 @@
       "name": "region",
       "in": "query",
       "required": false,
-      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions); exact region or capital names in Russian or English also work, e.g. Kursk",
       "schema": {
        "type": "string"
       }
@@ -4129,7 +4129,7 @@
       "name": "region",
       "in": "query",
       "required": false,
-      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions); exact region or capital names in Russian or English also work, e.g. Kursk",
       "schema": {
        "type": "string"
       }
@@ -4169,7 +4169,7 @@
       "name": "region",
       "in": "query",
       "required": false,
-      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions); exact region or capital names in Russian or English also work, e.g. Kursk",
       "schema": {
        "type": "string"
       }
@@ -4231,7 +4231,7 @@
       "name": "region",
       "in": "query",
       "required": false,
-      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)",
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions); exact region or capital names in Russian or English also work, e.g. Kursk",
       "schema": {
        "type": "string"
       }

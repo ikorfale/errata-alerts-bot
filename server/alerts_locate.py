@@ -1,14 +1,14 @@
 """alerts_locate.py: point -> region for /v1/locate (16.12). Pure Python, no shapely in the API's interpreter.
 Data: tools/data/locate_polys.json (build_locate_polys.py). A point inside no outline (sea, abroad) gets None and the
 nearest region with its distance, so a coastal point is not silently assigned; a point within BORDER_KM of another
-region's outline lists that region in near_border, because a 0.5 km simplification can put it on the wrong side."""
+region's outline lists that region in near_border, because a 0.3 km simplification can put it on the wrong side."""
 import json, math, os
 BORDER_KM = 3.0
 _D = None
 def _load():
     global _D
     if _D is None:
-        raw = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'locate_polys.json')))
+        raw = json.load(open(os.environ.get('LOCATE_POLYS') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'locate_polys.json')))
         polys = []
         for code, rings in raw['regions'].items():
             for poly in rings:

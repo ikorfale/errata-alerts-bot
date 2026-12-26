@@ -59,6 +59,7 @@ import alerts_mcp        # 11.12: MCP server at /mcp (Streamable HTTP, stateless
 import alerts_a2a        # 18.12: A2A agent at /a2a, card at /.well-known/agent-card.json
 import alerts_locate     # 16.12: /v1/locate, point -> region
 import api_uniq          # 06.12: distinct anonymous clients per day (keyed hash of CF-Connecting-IP, never the address)
+import region_names       # 26.12: a region given in words (Москва, Belgorod) -> code
 
 LIVE = os.environ.get('ALERTS_DATA_DIR', './data')
 NAMES_F = os.environ.get('ALERTS_REGIONS_FILE', './data/alerts-regions.json')
@@ -671,7 +672,22 @@ def norm_code(x):
 # 10.12: Omalauncher widgets asked /v1/region/RU-CR and RU-SEV (96 404s on 09.12): codes some Russian systems use for
 # Crimea and Sevastopol. Accepted as input only; answers carry this API's ISO 3166-2 codes UA-43 and UA-40. Neither alias
 # is an ISO code of another region (RU-CE Chechnya, RU-SE North Ossetia are different strings).
-CODE_ALIAS = {'RU-CR': 'UA-43', 'RU-SEV': 'UA-40', 'CR': 'UA-43', 'SEV': 'UA-40'}
+CODE_ALIAS = {'RU-CR': 'UA-43', 'RU-SEV': 'UA-40', 'CR': 'UA-43', 'SEV': 'UA-40', 'RU-EVR': 'RU-YEV'}   # 26.12: RU-EVR from a Windows monitor
+
+def parse_codes(q, parts):
+    """26.12: codes or names -> this API's codes. A name is this API's region already, so ?codes=iso never swaps it.
+    Text that is neither stays in the list as written: dropping it left no filter, i.e. every region's alerts."""
+    out = []
+    for x in parts:
+        x = region_names.unmojibake(x); c = norm_code(x)
+        if S is None or c not in S.names:
+            n = region_names.lookup(x, S.names) if S is not None else None
+            if n: out.append(n); continue
+            if re.search(r'[^\x00-\x7f]', x): c = re.sub(r'[^\w -]', '', x).strip()[:40]
+            if c: out.append(c)
+            continue
+        out += from_iso(q, [c])
+    return list(dict.fromkeys(out))
 
 # 06.12: this API's RU-MOS is Moscow city and RU-MOW Moscow Oblast, the reverse of ISO 3166-2:RU (kept so clients don't break).
 # Every region object now also carries its true ISO code, and ?codes=iso lets a client send true ISO codes.
@@ -693,7 +709,7 @@ def suggest_codes(bad, k=3):
     return out
 
 def filt_regions(q):
-    want = from_iso(q, [c for c in (norm_code(x) for x in ','.join(q.get('region', [])).split(',')) if c])
+    want = parse_codes(q, ','.join(q.get('region', [])).split(','))
     return want[:120]   # 04.12: there are ~90 regions; a longer list is junk, not a filter
 
 def legacy(q):
@@ -1401,7 +1417,7 @@ def api(path, q):
             act.append(st)
         return {**meta, 'count': len(act), 'active': act}
     # 16.12: /v1/locate?lat=&lon= -> the region a point lies in, with its state. Home Assistant, ESP32 and phone
-    # shortcuts know coordinates, not ISO codes. Natural Earth outlines simplified to ~0.5 km, so a point near a line
+    # shortcuts know coordinates, not ISO codes. OpenStreetMap outlines (26.12, before: Natural Earth) simplified to ~0.3 km, so a point near a line
     # lists the neighbours in near_border; outside every outline (sea, coast) the closest region within 2 km is used
     # and said so (match=nearest_outline); farther than that is a 404 with the nearest regions.
     if path == '/api/v1/locate':
@@ -1444,7 +1460,7 @@ def api(path, q):
         fl0 = any(x.strip() for x in ','.join(q.get('fields', [])).split(','))
         tail = unquote(path.rsplit('/', 1)[1])
         if tail.strip().lower() == 'all': codes = sorted(S.names)
-        else: codes = from_iso(q, [c for c in (norm_code(x) for x in tail.split(',')) if c])
+        else: codes = parse_codes(q, tail.replace('+', ' ').split(','))
         known = lambda r: r in S.names or r in (j.get('active') or {})
         bad = [r for r in codes if not known(r)]
         lim = 100 if fl0 else 20
@@ -1729,7 +1745,7 @@ def feed(q):
 
 def openapi():
     P = lambda n, d, req=False: {'name': n, 'in': 'query', 'required': req, 'description': d, 'schema': {'type': 'string'}}
-    reg = P('region', 'region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions)')
+    reg = P('region', 'region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions); exact region or capital names in Russian or English also work, e.g. Kursk')
     ok = {'200': {'description': 'JSON'}}
     APP = {'name': 'app', 'in': 'query', 'required': False, 'description': 'optional name of your app (letters, digits, . _ -, up to 40), for clients whose User-Agent is a library default; ignored for caching. Without it such a client gets a generated nickname, returned in X-Client-Name', 'schema': {'type': 'string', 'maxLength': 40}}
     WAIT = {'name': 'wait', 'in': 'query', 'required': False, 'description': 'long poll, 1-50 s: with If-None-Match set to your current ETag, hold the request until the answer changes or the time runs out (then 304)', 'schema': {'type': 'integer', 'minimum': 1, 'maximum': 50}}
@@ -1738,7 +1754,7 @@ def openapi():
         '/api/v1/status': {'get': {'summary': 'Freshness of the data', 'responses': ok}},
         '/api/v1/regions': {'get': {'summary': 'All region codes with names and state now', 'parameters': [P('lang', 'ru or en')], 'responses': ok}},
         '/api/v1/active': {'get': {'summary': 'Regions under a declared alert now', 'parameters': [reg, P('lang', 'ru or en'), P('guidance', '1 adds a guidance object per region (see /api/v1/guidance)'), WAIT], 'responses': {**ok, '304': {'description': 'Not modified (If-None-Match; with wait: nothing changed within wait seconds)'}}}},
-        '/api/v1/locate': {'get': {'summary': 'The region a point lies in: give lat and lon (WGS84 decimal degrees) and get region code, names, state and since, plus near_border (regions whose outline is within 3 km; outlines are simplified to ~0.5 km). A point just off the coast (<=2 km) gets the nearest region with match=nearest_outline; farther is 404 with the nearest regions', 'parameters': [P('lat', 'latitude, e.g. 55.7558'), P('lon', 'longitude, e.g. 37.6173 (lng, longitude also accepted)'), P('ll', 'both at once: 55.7558,37.6173'), P('lang', 'ru or en: adds name in one language')], 'responses': {**ok, '400': {'description': 'lat/lon missing or out of range'}, '404': {'description': 'no region of this API within 2 km; nearest regions listed'}}}},
+        '/api/v1/locate': {'get': {'summary': 'The region a point lies in: give lat and lon (WGS84 decimal degrees) and get region code, names, state and since, plus near_border (regions whose outline is within 3 km; outlines are simplified to ~0.3 km). A point just off the coast (<=2 km) gets the nearest region with match=nearest_outline; farther is 404 with the nearest regions', 'parameters': [P('lat', 'latitude, e.g. 55.7558'), P('lon', 'longitude, e.g. 37.6173 (lng, longitude also accepted)'), P('ll', 'both at once: 55.7558,37.6173'), P('lang', 'ru or en: adds name in one language')], 'responses': {**ok, '400': {'description': 'lat/lon missing or out of range'}, '404': {'description': 'no region of this API within 2 km; nearest regions listed'}}}},
         '/api/v1/region/{code}': {'get': {'summary': 'One region, or up to 20 comma-joined codes (100, or all, with ?fields=; combined state + regions[]): state, hours 24 h / 7 d, recent intervals, guidance (meaning, what to do, caveats; lang=ru|en for one language)', 'parameters': [{'name': 'code', 'in': 'path', 'required': True, 'schema': {'type': 'string'}}, P('lang', 'ru or en: names and guidance in one language'), P('codes', 'iso: read the codes as true ISO 3166-2 (RU-MOW = Moscow city); default is this API''s own codes, where RU-MOS is the city'), P('fields', 'comma-joined keys to keep, e.g. since,name_ru (region, state, updated always stay): ~70 bytes instead of ~2 KB for widgets and microcontrollers'), WAIT], 'responses': {**ok, '304': {'description': 'Not modified (If-None-Match; with wait: nothing changed within wait seconds)'}}}},
         '/api/v1/guidance': {'get': {'summary': 'What each state means, what to do, and every caveat (stale, relay, official lag, provisional...) in EN and RU', 'responses': ok}},
         '/api/v1/history': {'get': {'summary': 'Alert intervals for regions; region=all returns every region in one request', 'parameters': [P('region', 'region codes, or all for every region', True), P('days', 'look back N days (default 7, max 62; longer ranges are clamped to the newest 62 days with clamped=true)'), P('from', 'ISO time or date'), P('to', 'ISO time or date')], 'responses': ok}},

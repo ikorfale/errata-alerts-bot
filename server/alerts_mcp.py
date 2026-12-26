@@ -63,7 +63,7 @@ TOOLS = [
      'annotations': {'readOnlyHint': True, 'openWorldHint': False}},
     {'name': 'get_alert_at_location', 'title': 'Alert state at a point (lat/lon)',
      'description': 'Which region a point lies in (WGS84 decimal degrees) and its alert state now: region code and names, state, '
-                    'since, and near_border (regions whose outline is within 3 km, since outlines are simplified to ~0.5 km; near a '
+                    'since, and near_border (regions whose outline is within 3 km, since outlines are simplified to ~0.3 km; near a '
                     'border check those too). A point just off the coast (<=2 km) gets the nearest region with match=nearest_outline; '
                     'a point farther from every region is an error listing the nearest ones.',
      'inputSchema': {'type': 'object', 'properties': {'lat': {'type': 'number', 'minimum': -90, 'maximum': 90, 'description': 'latitude, e.g. 55.7558'},
