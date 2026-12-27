@@ -475,7 +475,7 @@
       "name": "lang",
       "in": "query",
       "required": false,
-      "description": "ru or en",
+      "description": "ru or en: adds name and text, one ready sentence with its doubts",
       "schema": {
        "type": "string"
       }
@@ -804,6 +804,10 @@
                 ]
                }
               }
+             },
+             "text": {
+              "type": "string",
+              "description": "Only with lang=: the state in one sentence with its doubts, to show as is"
              }
             }
            }
@@ -1087,7 +1091,7 @@
       "name": "lang",
       "in": "query",
       "required": false,
-      "description": "ru or en: names and guidance in one language",
+      "description": "ru or en: adds text (one ready sentence), names and guidance in one language",
       "schema": {
        "type": "string"
       }
@@ -1889,6 +1893,10 @@
              "type": "string"
             }
            }
+          },
+          "text": {
+           "type": "string",
+           "description": "Only with lang=: the state in one sentence with its doubts, to show as is"
           }
          },
          "required": [
@@ -3290,6 +3298,15 @@
       "in": "query",
       "required": false,
       "description": "ISO time",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "1-500 records (default 500): the newest N, or with since= the oldest N after it; then repeat with since=next_since",
       "schema": {
        "type": "string"
       }

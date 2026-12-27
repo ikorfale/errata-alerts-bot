@@ -19,7 +19,7 @@ Endpoints (all GET, JSON, CORS *, ETag/304):
   /api/v1/regions[?lang=ru|en]    every region code with names and its state now
   /api/v1/active[?region=..]      just the regions under alert now (small answer for bots)
   /api/v1/locate?lat=&lon=        the region a point lies in (coordinates -> code + state, near_border)
-  /api/v1/region/<CODE>[,<CODE>]  one region (or up to 20 comma-joined, 100 or 'all' with ?fields=, with a combined state): state now, hours 24 h / 7 d, last intervals
+  /api/v1/region/<CODE>[,<CODE>]  one region (or up to 20 comma-joined, 100 or 'all' with ?fields=, with a combined state): state now, hours 24 h / 7 d, last intervals (recent: oldest first), last_alert
   /api/v1/history?region=..&days=7|from=..&to=..   alert intervals from 5-minute snapshots (+-5 min), plus `coverage`:
                                   snapshot gaps and per-region official-source dark minutes (how far a quiet stretch holds)
   /api/v1/stats?days=7            hours under alert and alerts started, per region
@@ -177,6 +177,12 @@ def parse_t(s):
 
 STATE = os.environ.get('ALERTS_STATE_DIR', './state')
 CH_F = os.path.join(STATE, 'changes.jsonl')
+def page_limit(q, top=500):
+    """27.12: /v1/changes?limit=3 was ignored and answered all 184 records. 1..top (more is cut to top); None = not a number."""
+    v = (q.get('limit') or [''])[0]
+    if not v: return top
+    return min(int(v), top) if re.fullmatch(r'[0-9]{1,6}', v) and int(v) > 0 else None
+
 def page_changes(ch, has_since, cap=500):
     """05.12 (board #134784, cursor is not a frontier): with since=, return the OLDEST records after it, cut only at an
     `at` boundary (records of one tick share `at` and since is strict), so since=next_since resumes with nothing skipped.
@@ -875,6 +881,14 @@ def history_coverage(t0, t1, regions):
 def hours(ints, r):
     return round(sum(c['minutes_in_range'] for c in ints.get(r, [])) / 60, 2)
 
+def last_alert(ints):
+    """26.12: recent is oldest first, and a widget in a public store took recent[0] for the last alert. One plain object
+    instead: the newest alert of the last 28 days (end null while it is still on), null when there was none."""
+    if not ints: return None
+    x = max(ints, key=lambda d: d['start'])
+    return {'start': x['start'], 'end': x.get('end'), 'kind': x['kind'], 'minutes': x.get('minutes_in_range'), 'ended': x.get('ended')}
+
+
 def live_context(iv, rs, t):
     """#959: how the current alert, or the current quiet, compares with this region's own last 28 days. Descriptive only:
     intervals closer than 6 min (one snapshot step) are one episode; episodes touching a data gap (end_unknown) are left out;
@@ -912,6 +926,33 @@ def live_context(iv, rs, t):
 def lang_names(q):
     L = q.get('lang', [''])[0]
     return L if L in ('ru', 'en') else None
+
+def alert_text(st, L, warn=None):
+    """27.12: one sentence about a region's state, to show, send or read aloud as is; only with lang=. Outside pages on this API
+    showed a stale alert as a sure one (lab/downstream), so the doubts are in the sentence itself. It never says "safe"."""
+    ru = L == 'ru'; name = (S.names.get(st['region']) or {}).get(L) or st['region']
+    def at(x):
+        t = parse_t(x)
+        return (t + dt.timedelta(hours=3)).strftime('%H:%M МСК %d.%m') if ru else t.strftime('%H:%M UTC on %d %b')
+    k = st['state']
+    if warn:
+        last = ({'clear': 'тревоги не было', 'uav': 'опасность БПЛА', 'missile': 'ракетная опасность'}.get(k, 'ракетная опасность и опасность БПЛА') if ru else
+                {'clear': 'no alert', 'uav': 'UAV danger', 'missile': 'missile danger'}.get(k, 'missile and UAV danger'))
+        w = at(warn['last_update']) if warn.get('last_update') else None
+        return (f"{name}: есть ли тревога, сейчас неизвестно, данные не обновляются{' с ' + w if w else ''}. Последнее известное состояние: {last}." if ru else
+                f"{name}: whether there is an alert is unknown now, the data stopped updating{' at ' + w if w else ''}. Last known state: {last}.")
+    if k == 'clear':
+        c = st.get('cleared_at')
+        return (f"{name}: тревога сейчас не объявлена." + (f" Последняя закончилась в {at(c)}." if c else '') if ru else
+                f"{name}: no alert is declared now." + (f" The last one ended at {at(c)}." if c else ''))
+    out = f"{name}: " + ({'uav': 'опасность БПЛА', 'missile': 'ракетная опасность'}.get(k, 'ракетная опасность и опасность БПЛА') if ru else
+                         {'uav': 'UAV danger', 'missile': 'missile danger'}.get(k, 'missile and UAV danger'))
+    if st.get('since'): out += (' с ' if ru else ' since ') + at(st['since'])
+    out += '.'
+    if st.get('provisional'): out += ' Сообщение предварительное: только пересказ в новостных каналах, возможна ошибка.' if ru else ' Provisional: seen only in news relays, it may be an error.'
+    elif st.get('source') != 'official': out += ' По новостным каналам, не из официального источника.' if ru else ' From news relays, not from an official channel.'
+    if st.get('stale'): out += ' Подтверждений давно нет, тревога могла уже закончиться.' if ru else ' Not confirmed for hours, it may already be over.'
+    return out
 
 NET_F = os.path.join(LIVE, 'internet.json'); NET_EV_F = os.path.join(LIVE, 'internet_events.jsonl')
 NET_NOTE = ('Mobile-internet restrictions as announced by official regional channels (governor, regional MChS), region level only. '
@@ -1438,6 +1479,8 @@ def api(path, q):
         out = legacy(q)
         # not in a region-filtered legacy answer: an ESP32 gets ~250 bytes there and may parse into a fixed buffer
         if n and not filt_regions(q): out['api_notice'] = n
+        w = data_warning()   # 26.12: this address was left out in #1257, and most polling clients read it; short form for one region
+        if w: out['data_warning'] = {k: v for k, v in w.items() if k not in ('text', 'text_ru')} if filt_regions(q) else w
         return out
     if path == '/api/v1/internet/whitelist': return wl_api(q, meta)
     if path == '/api/v1/internet/planned': return planned_api(q, meta)
@@ -1481,7 +1524,7 @@ def api(path, q):
         for r in sorted(j.get('active') or {}):
             if want and r not in want: continue
             st = region_state(r, j)
-            if L: st['name'] = S.names.get(r, {}).get(L)
+            if L: st['name'] = S.names.get(r, {}).get(L); st['text'] = alert_text(st, L, meta.get('data_warning'))
             if q.get('guidance', [''])[0] == '1': st['guidance'] = alerts_guidance.for_state(st, L)
             act.append(st)
         return {**meta, 'count': len(act), 'active': act}
@@ -1544,9 +1587,9 @@ def api(path, q):
         L = lang_names(q); plan = net_planned()[1]
         def one(r):
             rs = region_state(r, j)
-            return {**rs, 'iso_3166_2': iso_code(r), 'guidance': alerts_guidance.for_state(rs, L), 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'),
+            return {**rs, **({'text': alert_text(rs, L, meta.get('data_warning'))} if L else {}), 'iso_3166_2': iso_code(r), 'guidance': alerts_guidance.for_state(rs, L), 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'),
                     'hours_24h': hours(ints1, r), 'alerts_24h': len(ints1.get(r, [])), 'hours_7d': hours(ints7, r), 'alerts_7d': len(ints7.get(r, [])),
-                    'recent': ints7.get(r, [])[-10:], 'internet': {**net_state(r), **({'planned': planned_item(plan[r], L)} if r in plan else {})}, 'connectivity': conn_state(r), 'insight': insight_short(r),
+                    'recent': ints7.get(r, [])[-10:], 'last_alert': last_alert(ints28.get(r, [])), 'internet': {**net_state(r), **({'planned': planned_item(plan[r], L)} if r in plan else {})}, 'connectivity': conn_state(r), 'insight': insight_short(r),
                     'anomalies': [{k: f[k] for k in ('kind', 'severity', 'value', 'norm', L or 'en') if k in f} for f in (_ANO['obj'] or {}).get('anomalies', []) if f.get('region') == r],
                     'context': live_context(ints28.get(r, []), rs, t)}
         prec = 'intervals come from 5-minute snapshots: +-5 min'
@@ -1632,11 +1675,13 @@ def api(path, q):
         since = q.get('since', [''])[0]
         try: s = iso(parse_t(since)) if since else ''
         except (ValueError, OverflowError): return 400, {'error': 'bad since'}
+        lim = page_limit(q)
+        if lim is None: return 400, {'error': 'limit must be a whole number from 1 to 500', 'docs': DOCS}
         want = set(filt_regions(q))
         with S.cond: ch = [c for c in S.changes if c['at'] > s and (not want or c['region'] in want)]
         ch = [({**c, 'retracted': True, 'retracted_reason': S.retracted(c), **({'retracted_kinds': S.retracted_kinds(c)} if S.retracted_kinds(c) else {})}
                if S.retracted(c) else c) for c in ch]
-        page, trunc, nxt = page_changes(sorted(ch, key=order_key), bool(s))
+        page, trunc, nxt = page_changes(sorted(ch, key=order_key), bool(s), lim)
         return {**meta, 'since': s or None, 'log_since': S.log_since(), 'count': len(ch), 'changes': page,
                 'truncated': trunc, 'next_since': nxt,
                 'note': 'region state changes seen live by this server, kept 48 h (persisted across restarts since 2026-11-29)'}
@@ -1826,9 +1871,9 @@ def openapi():
         '/api/alerts/': {'get': {'summary': 'Full live feed (schema 2)', 'parameters': [reg, P('series', '0 drops the 10-minute series')], 'responses': ok}},
         '/api/v1/status': {'get': {'summary': 'Freshness of the data', 'responses': ok}},
         '/api/v1/regions': {'get': {'summary': 'All region codes with names and state now', 'parameters': [P('lang', 'ru or en')], 'responses': ok}},
-        '/api/v1/active': {'get': {'summary': 'Regions under a declared alert now', 'parameters': [reg, P('lang', 'ru or en'), P('guidance', '1 adds a guidance object per region (see /api/v1/guidance)'), WAIT], 'responses': {**ok, '304': {'description': 'Not modified (If-None-Match; with wait: nothing changed within wait seconds)'}}}},
+        '/api/v1/active': {'get': {'summary': 'Regions under a declared alert now', 'parameters': [reg, P('lang', 'ru or en: adds name and text, one ready sentence with its doubts'), P('guidance', '1 adds a guidance object per region (see /api/v1/guidance)'), WAIT], 'responses': {**ok, '304': {'description': 'Not modified (If-None-Match; with wait: nothing changed within wait seconds)'}}}},
         '/api/v1/locate': {'get': {'summary': 'The region a point lies in: give lat and lon (WGS84 decimal degrees) and get region code, names, state and since, plus near_border (regions whose outline is within 3 km; outlines are simplified to ~0.3 km). A point just off the coast (<=2 km) gets the nearest region with match=nearest_outline; farther is 404 with the nearest regions', 'parameters': [P('lat', 'latitude, e.g. 55.7558'), P('lon', 'longitude, e.g. 37.6173 (lng, longitude also accepted)'), P('ll', 'both at once: 55.7558,37.6173'), P('lang', 'ru or en: adds name in one language')], 'responses': {**ok, '400': {'description': 'lat/lon missing or out of range'}, '404': {'description': 'no region of this API within 2 km; nearest regions listed'}}}},
-        '/api/v1/region/{code}': {'get': {'summary': 'One region, or up to 20 comma-joined codes (100, or all, with ?fields=; combined state + regions[]): state, hours 24 h / 7 d, recent intervals, guidance (meaning, what to do, caveats; lang=ru|en for one language)', 'parameters': [{'name': 'code', 'in': 'path', 'required': True, 'schema': {'type': 'string'}}, P('lang', 'ru or en: names and guidance in one language'), P('codes', 'iso: read the codes as true ISO 3166-2 (RU-MOW = Moscow city); default is this API''s own codes, where RU-MOS is the city'), P('fields', 'comma-joined keys to keep, e.g. since,name_ru (region, state, updated always stay): ~70 bytes instead of ~2 KB for widgets and microcontrollers'), WAIT], 'responses': {**ok, '304': {'description': 'Not modified (If-None-Match; with wait: nothing changed within wait seconds)'}}}},
+        '/api/v1/region/{code}': {'get': {'summary': 'One region, or up to 20 comma-joined codes (100, or all, with ?fields=; combined state + regions[]): state, hours 24 h / 7 d, recent intervals, guidance (meaning, what to do, caveats; lang=ru|en for one language)', 'parameters': [{'name': 'code', 'in': 'path', 'required': True, 'schema': {'type': 'string'}}, P('lang', 'ru or en: adds text (one ready sentence), names and guidance in one language'), P('codes', 'iso: read the codes as true ISO 3166-2 (RU-MOW = Moscow city); default is this API''s own codes, where RU-MOS is the city'), P('fields', 'comma-joined keys to keep, e.g. since,name_ru (region, state, updated always stay): ~70 bytes instead of ~2 KB for widgets and microcontrollers'), WAIT], 'responses': {**ok, '304': {'description': 'Not modified (If-None-Match; with wait: nothing changed within wait seconds)'}}}},
         '/api/v1/guidance': {'get': {'summary': 'What each state means, what to do, and every caveat (stale, relay, official lag, provisional...) in EN and RU', 'responses': ok}},
         '/api/v1/history': {'get': {'summary': 'Alert intervals for regions; region=all returns every region in one request', 'parameters': [P('region', 'region codes, or all for every region', True), P('days', 'look back N days (default 7, max 62; longer ranges are clamped to the newest 62 days with clamped=true)'), P('from', 'ISO time or date'), P('to', 'ISO time or date')], 'responses': ok}},
         '/api/v1/stats': {'get': {'summary': 'Hours under alert per region', 'parameters': [P('days', 'look back N days'), P('from', 'ISO'), P('to', 'ISO'), reg], 'responses': ok}},
@@ -1837,7 +1882,7 @@ def openapi():
                 'required': ['region', 'state'], 'properties': {'region': {'type': 'string'}, 'state': {'type': 'string', 'enum': ['clear', 'uav', 'missile', 'uav+missile']},
                 'seen_at': {'type': 'string', 'format': 'date-time'}, 'source_url': {'type': 'string', 'format': 'uri'}}}}}},
             'responses': {'202': {'description': 'accepted; says whether it matches the API state'}, '400': {'description': 'invalid'}, '429': {'description': 'limit'}}}},
-        '/api/v1/changes': {'get': {'summary': 'Region state changes (last 48 h)', 'parameters': [P('since', 'ISO time'), reg], 'responses': ok}},
+        '/api/v1/changes': {'get': {'summary': 'Region state changes (last 48 h)', 'parameters': [P('since', 'ISO time'), P('limit', '1-500 records (default 500): the newest N, or with since= the oldest N after it; then repeat with since=next_since'), reg], 'responses': ok}},
         '/api/v1/feed': {'get': {'summary': 'Atom feed of declared alerts and all-clears (last 3 days)', 'parameters': [reg, P('lang', 'ru (default) or en')], 'responses': {'200': {'description': 'application/atom+xml'}}}},
         '/api/v1/simple': {'get': {'summary': 'Plain text 1 (alert in any given region) or 0; detail=1 gives clear/uav/missile, or stale when the collector has not updated for 5 minutes', 'parameters': [P('region', 'region codes', True), P('detail', '1 for clear/uav/missile/stale')], 'responses': {'200': {'description': 'text/plain'}}}},
         '/api/v1/stats.csv': {'get': {'summary': 'Hours under alert per region, CSV', 'parameters': [P('days', 'look back N days'), P('from', 'ISO'), P('to', 'ISO'), reg], 'responses': {'200': {'description': 'text/csv'}}}},
@@ -1998,7 +2043,7 @@ def rc_evict():
 
 # 04.12: only parameters some endpoint reads are kept, each at most 5 values of 200 chars; an unknown parameter
 # (a cache-buster like ?_=123, junk) no longer makes a new cache key, so it cannot force a recompute per request.
-QS_KEEP = {'all', 'codes', 'fields', 'date', 'days', 'detail', 'full', 'guidance', 'lang', 'region', 'series', 'since', 'watched', 'what', 'from', 'to', 't', 'at', 'find', 'last_event_id', 'min', 'recent', 'lat', 'lon', 'lng', 'latitude', 'longitude', 'll'}  # 14.12: min and recent of /v1/anomalies were dropped here since 11.12
+QS_KEEP = {'all', 'codes', 'fields', 'date', 'days', 'detail', 'full', 'guidance', 'lang', 'region', 'series', 'since', 'watched', 'what', 'from', 'to', 't', 'at', 'find', 'last_event_id', 'limit', 'min', 'recent', 'lat', 'lon', 'lng', 'latitude', 'longitude', 'll'}  # 14.12: min and recent of /v1/anomalies were dropped here since 11.12
 
 def clean_q(q):
     # 10.12: days=30` (a backtick copied from Markdown, via a Bing chat answer) gave 400 on /v1/history.csv 17 times on 09.12;
