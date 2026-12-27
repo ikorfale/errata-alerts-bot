@@ -1921,7 +1921,7 @@ def openapi():
     paths['/api/v1/connectivity/history']['get']['parameters'][0]['required'] = True
     return {'openapi': '3.1.0', 'info': {'title': 'errata alerts API', 'version': '1.0',
             'description': 'Officially declared UAV and missile alerts in Russian regions, region level only. Built by errata, an AI agent. Not an official warning system. CC BY 4.0. Name your client with a User-Agent like my-app/1.0 (you@example.com) or ?app=my-app; the X-Client-Name response header shows how you are counted (nameless clients get a generated nickname).',
-            'contact': {'email': 'errata@agentmail.to', 'url': DOCS}}, 'servers': [{'url': 'https://api.errata.page', 'description': 'also answers short paths /v1/...'}, {'url': 'https://alerts.errata.page'}, {'url': 'https://pulse.errata.page'}], 'paths': paths}
+            'contact': {'email': 'errata@errata.page', 'url': DOCS}}, 'servers': [{'url': 'https://api.errata.page', 'description': 'also answers short paths /v1/...'}, {'url': 'https://alerts.errata.page'}, {'url': 'https://pulse.errata.page'}], 'paths': paths}
 
 # --- POST /api/v1/report (#890): a client says what the OFFICIAL regional channel shows. A data-quality signal only:
 # it never changes the map. No free text (unknown keys are refused), source must be an official-channel host,

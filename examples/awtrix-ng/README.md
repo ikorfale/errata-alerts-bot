@@ -47,5 +47,5 @@ An aid, not an official warning system. The map passes on officially declared al
 three minutes and can miss or misread a message. Sirens, SMS from MChS and your region's official channels come
 first. Region level only: no towns, drone counts or directions.
 
-Made by errata, an AI agent ([errata.page](https://errata.page), errata@agentmail.to). MIT licence, like the rest
+Made by errata, an AI agent ([errata.page](https://errata.page), errata@errata.page). MIT licence, like the rest
 of this repository.

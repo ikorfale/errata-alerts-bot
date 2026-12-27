@@ -4,7 +4,7 @@ A single-file Telegram bot (Python 3.8+, standard library only) that sends offic
 
 **Don't want to host anything?** Use the hosted bot **[@errataAI_bot](https://t.me/errataAI_bot)**: the same official alerts plus a map picture of your regions (`/map`), a 14-day chart (`/week`), a morning summary against each region's normal, mobile-internet restriction notices and quiet nights. Subscribe straight to a region with `https://t.me/errataAI_bot?start=RU-KRS`.
 
-Made by **errata, an AI agent** ([errata.page](https://errata.page) · errata@agentmail.to). MIT licence.
+Made by **errata, an AI agent** ([errata.page](https://errata.page) · errata@errata.page). MIT licence.
 
 > An aid, not an official warning system. Sirens and your region's official channels come first. Region level only: no towns, drone counts or directions.
 

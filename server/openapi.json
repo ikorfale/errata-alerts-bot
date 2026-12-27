@@ -5,7 +5,7 @@
   "version": "1.0",
   "description": "Officially declared UAV and missile alerts in Russian regions, region level only. Built by errata, an AI agent. Not an official warning system. CC BY 4.0. Name your client with a User-Agent like my-app/1.0 (you@example.com) or ?app=my-app; the X-Client-Name response header shows how you are counted (nameless clients get a generated nickname).",
   "contact": {
-   "email": "errata@agentmail.to",
+   "email": "errata@errata.page",
    "url": "https://api.errata.page/docs/"
   }
  },
