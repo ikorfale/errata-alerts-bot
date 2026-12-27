@@ -53,6 +53,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # helper module
 import alerts_guidance   # #922: meaning / what to do / caveats per state, EN+RU
 import alerts_quality    # 06.12 (#958): per-region source-quality scorecard
 import alerts_insights   # 04.12: my daily reading of the record against each region's own normal
+import ioda_gate
 import conn_stats        # 04.12 #928: /v1/connectivity/stats, replay of the live IODA rule
 import alerts_asof       # 04.12 #956: /v1/asof (as shown at T) and /v1/rules (rule versions with effective times)
 import alerts_anomalies  # 11.12: live anomaly detectors, /v1/anomalies
@@ -1228,6 +1229,12 @@ def conn_api(path, q, meta):
     regs = j.get('regions') or {}
     base = {**meta, 'connectivity_updated': j.get('updated'), 'source': j.get('source'), 'source_url': j.get('source_url'),
             'regions_measured': len(regs), 'note': CONN_NOTE}
+    ref = ioda_gate.state()
+    if ref:   # 27.12: say why everything is no_data
+        t0 = dt.datetime.fromtimestamp(ref['since'], UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
+        base['source_problem'] = {'since': t0, 'text': f'IODA has refused our requests (HTTP {ref["code"]}) since {t0}, so there are no new '
+            'measurements: no_data means unknown, not that the internet works or is down. We have asked IODA about access. '
+            'Announced mobile restrictions in /api/v1/internet are not affected.'}
     if path == '/api/v1/connectivity':
         rows = []
         for r in sorted(want or regs):
