@@ -150,16 +150,22 @@ def ended(code, rec):
     """A region went clear: a declared all-clear, or just dropped from the map (no news for 4 h, or a relay withdrew it)."""
     return T['off'].format(name=name(code)) if rec and rec.get('cleared_at') else T['stale'].format(name=name(code))
 
+def same_alert(old, new):
+    """It began no later than the last word before the silence: the old alert reported again, not a new one."""
+    a, b = new.get('since'), old.get('last') or old.get('since')
+    return bool(a and b) and a[:19] <= b[:19]
+
 def diff(old, new):
     """Compare two pictures {region: record}; yield (region, message). Used on (re)connect to cover what the stream missed."""
     for code, a in new.items():
         if a.get('stale'): continue                          # an alert older than 4 h without news is not news
-        if code not in old or old[code].get('stale'):
+        o = old.get(code)
+        if o is None or (o.get('stale') and not same_alert(o, a)):
             yield code, describe(code, a)
-        elif set(kinds(a)) != set(kinds(old[code])):
+        elif set(kinds(a)) - set(kinds(o)) if o.get('stale') else set(kinds(a)) != set(kinds(o)):   # heard of again: only news is news
             yield code, describe(code, a, 'change')
     for code, a in old.items():
-        if code not in new and not a.get('stale'): yield code, ended(code, region(code))
+        if code not in new: yield code, ended(code, region(code))   # also after hours of silence: people were told it began
 
 def notify(code, text):
     with lock: chats = [c for c, regs in S['subs'].items() if code in regs]
@@ -170,12 +176,12 @@ def on_change(c):
     code, old = c['region'], S['last'].get(c['region'])
     if c['to'] == 'clear':
         S['last'].pop(code, None)
-        if old is None or not old.get('stale'):             # since 30.11 the event says why it ended; older servers: ask
-            notify(code, ended(code, {'cleared_at': c.get('cleared_at')} if 'ended' in c else region(code)))
+        # since 30.11 the event says why it ended; older servers: ask
+        notify(code, ended(code, {'cleared_at': c.get('cleared_at')} if 'ended' in c else region(code)))
         return
     rec = region(code) or {'region': code, 'state': c['to'], 'source': c.get('source')}
     rec['state'] = c['to']                                   # the event is newer than anything a later read could say
-    S['last'][code] = {k: rec[k] for k in ('region', 'state', 'since', 'stale', 'source', 'source_url', 'aviation', 'air_raid') if k in rec}
+    S['last'][code] = {k: rec[k] for k in ('region', 'state', 'since', 'last', 'stale', 'source', 'source_url', 'aviation', 'air_raid') if k in rec}
     notify(code, describe(code, rec, 'on' if c['from'] == 'clear' or old is None else 'change'))
 
 def on_retraction(c):
