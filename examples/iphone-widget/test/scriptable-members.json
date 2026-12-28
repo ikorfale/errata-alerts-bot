@@ -1,0 +1,339 @@
+{
+"ListWidget": {
+"static": [],
+"method": [
+"addDate",
+"addImage",
+"addSpacer",
+"addStack",
+"addText",
+"presentAccessoryCircular",
+"presentAccessoryInline",
+"presentAccessoryRectangular",
+"presentExtraLarge",
+"presentLarge",
+"presentMedium",
+"presentSmall",
+"setPadding",
+"useDefaultPadding"
+],
+"prop": [
+"addAccessoryWidgetBackground",
+"backgroundColor",
+"backgroundGradient",
+"backgroundImage",
+"refreshAfterDate",
+"spacing",
+"url"
+]
+},
+"WidgetStack": {
+"static": [],
+"method": [
+"addDate",
+"addImage",
+"addSpacer",
+"addStack",
+"addText",
+"bottomAlignContent",
+"centerAlignContent",
+"layoutHorizontally",
+"layoutVertically",
+"setPadding",
+"topAlignContent",
+"useDefaultPadding"
+],
+"prop": [
+"backgroundColor",
+"backgroundGradient",
+"backgroundImage",
+"borderColor",
+"borderWidth",
+"cornerRadius",
+"size",
+"spacing",
+"url"
+]
+},
+"WidgetText": {
+"static": [],
+"method": [
+"centerAlignText",
+"leftAlignText",
+"rightAlignText"
+],
+"prop": [
+"font",
+"lineLimit",
+"minimumScaleFactor",
+"shadowColor",
+"shadowOffset",
+"shadowRadius",
+"text",
+"textColor",
+"textOpacity",
+"url"
+]
+},
+"WidgetDate": {
+"static": [],
+"method": [
+"applyDateStyle",
+"applyOffsetStyle",
+"applyRelativeStyle",
+"applyTimeStyle",
+"applyTimerStyle",
+"centerAlignText",
+"leftAlignText",
+"rightAlignText"
+],
+"prop": [
+"date",
+"font",
+"lineLimit",
+"minimumScaleFactor",
+"shadowColor",
+"shadowOffset",
+"shadowRadius",
+"textColor",
+"textOpacity",
+"url"
+]
+},
+"Alert": {
+"static": [],
+"method": [
+"addAction",
+"addCancelAction",
+"addDestructiveAction",
+"addSecureTextField",
+"addTextField",
+"present",
+"presentAlert",
+"presentSheet",
+"textFieldValue"
+],
+"prop": [
+"message",
+"title"
+]
+},
+"UITable": {
+"static": [],
+"method": [
+"addRow",
+"present",
+"reload",
+"removeAllRows",
+"removeRow"
+],
+"prop": [
+"showSeparators"
+]
+},
+"UITableRow": {
+"static": [],
+"method": [
+"addButton",
+"addCell",
+"addImage",
+"addImageAtURL",
+"addText"
+],
+"prop": [
+"backgroundColor",
+"cellSpacing",
+"dismissOnSelect",
+"height",
+"isHeader",
+"onSelect"
+]
+},
+"config": {
+"static": [],
+"method": [],
+"prop": [
+"runsFromHomeScreen",
+"runsInAccessoryWidget",
+"runsInActionExtension",
+"runsInApp",
+"runsInNotification",
+"runsInWidget",
+"runsWithSiri",
+"widgetFamily"
+]
+},
+"URLScheme": {
+"static": [
+"allParameters",
+"forOpeningScript",
+"forOpeningScriptSettings",
+"forRunningScript",
+"parameter"
+],
+"method": [],
+"prop": []
+},
+"Script": {
+"static": [
+"complete",
+"name",
+"setShortcutOutput",
+"setWidget"
+],
+"method": [],
+"prop": []
+},
+"Device": {
+"static": [
+"batteryLevel",
+"isCharging",
+"isDischarging",
+"isFaceDown",
+"isFaceUp",
+"isFullyCharged",
+"isInLandscapeLeft",
+"isInLandscapeRight",
+"isInPortrait",
+"isInPortraitUpsideDown",
+"isPad",
+"isPhone",
+"isUsingDarkAppearance",
+"language",
+"locale",
+"model",
+"name",
+"preferredLanguages",
+"screenBrightness",
+"screenResolution",
+"screenScale",
+"screenSize",
+"setScreenBrightness",
+"systemName",
+"systemVersion",
+"volume"
+],
+"method": [],
+"prop": []
+},
+"Font": {
+"static": [
+"blackMonospacedSystemFont",
+"blackRoundedSystemFont",
+"blackSystemFont",
+"body",
+"boldMonospacedSystemFont",
+"boldRoundedSystemFont",
+"boldSystemFont",
+"callout",
+"caption1",
+"caption2",
+"footnote",
+"headline",
+"heavyMonospacedSystemFont",
+"heavyRoundedSystemFont",
+"heavySystemFont",
+"italicSystemFont",
+"largeTitle",
+"lightMonospacedSystemFont",
+"lightRoundedSystemFont",
+"lightSystemFont",
+"mediumMonospacedSystemFont",
+"mediumRoundedSystemFont",
+"mediumSystemFont",
+"regularMonospacedSystemFont",
+"regularRoundedSystemFont",
+"regularSystemFont",
+"semiboldMonospacedSystemFont",
+"semiboldRoundedSystemFont",
+"semiboldSystemFont",
+"subheadline",
+"systemFont",
+"thinMonospacedSystemFont",
+"thinRoundedSystemFont",
+"thinSystemFont",
+"title1",
+"title2",
+"title3",
+"ultraLightMonospacedSystemFont",
+"ultraLightRoundedSystemFont",
+"ultraLightSystemFont"
+],
+"method": [],
+"prop": []
+},
+"Color": {
+"static": [
+"black",
+"blue",
+"brown",
+"clear",
+"cyan",
+"darkGray",
+"dynamic",
+"gray",
+"green",
+"lightGray",
+"magenta",
+"orange",
+"purple",
+"red",
+"white",
+"yellow"
+],
+"method": [],
+"prop": [
+"alpha",
+"blue",
+"green",
+"hex",
+"red"
+]
+},
+"FileManager": {
+"static": [
+"iCloud",
+"local"
+],
+"method": [
+"addTag",
+"allExtendedAttributes",
+"allFileBookmarks",
+"allTags",
+"bookmarkExists",
+"bookmarkedPath",
+"cacheDirectory",
+"copy",
+"createDirectory",
+"creationDate",
+"documentsDirectory",
+"downloadFileFromiCloud",
+"fileExists",
+"fileExtension",
+"fileName",
+"fileSize",
+"getUTI",
+"isDirectory",
+"isFileDownloaded",
+"isFileStoredIniCloud",
+"joinPath",
+"libraryDirectory",
+"listContents",
+"modificationDate",
+"move",
+"read",
+"readExtendedAttribute",
+"readImage",
+"readString",
+"remove",
+"removeExtendedAttribute",
+"removeTag",
+"temporaryDirectory",
+"write",
+"writeExtendedAttribute",
+"writeImage",
+"writeString"
+],
+"prop": []
+}
+}

@@ -89,7 +89,8 @@ The same feed works for a map, a home-automation trigger, a Discord or Matrix bo
 Ready-made examples in this repository:
 
 - [`examples/esp32-alert-lamp/`](examples/esp32-alert-lamp/): an ESP32 lamp that lights up on an alert (Arduino sketch, 36 lines);
-- [`examples/awtrix-ng/`](examples/awtrix-ng/): a script for AWTRIX NG pixel clocks (Ulanzi TC001/TC002) that shows CLEAR / UAV / MISSILE for your regions and notifies on a change.
+- [`examples/awtrix-ng/`](examples/awtrix-ng/): a script for AWTRIX NG pixel clocks (Ulanzi TC001/TC002) that shows CLEAR / UAV / MISSILE for your regions and notifies on a change;
+- [`examples/iphone-widget/`](examples/iphone-widget/): one iPhone home and lock screen widget for all 85 regions (Scriptable), with the region picked on the phone.
 
 ## For AI assistants: MCP server
 
