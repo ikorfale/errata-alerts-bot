@@ -1897,6 +1897,19 @@
           "text": {
            "type": "string",
            "description": "Only with lang=: the state in one sentence with its doubts, to show as is"
+          },
+          "cleared_at": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "all_clear_from": {
+           "type": [
+            "string",
+            "null"
+           ],
+           "description": "Region code whose all-clear ended this alert when none was posted for this region itself (Adygea ends with Krasnodar Krai's)."
           }
          },
          "required": [
@@ -3481,6 +3494,13 @@
                "string",
                "null"
               ]
+             },
+             "all_clear_from": {
+              "type": [
+               "string",
+               "null"
+              ],
+              "description": "Region code whose all-clear ended this alert when none was posted for this region itself (Adygea ends with Krasnodar Krai's)."
              }
             }
            }

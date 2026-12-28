@@ -85,6 +85,25 @@ def archive(path):
     return _arch['rows']
 
 
+_steps = {'rows': None, 'ix': None}
+
+
+def steps(rows, parse_t):
+    """(times, records, gaps, sorted?) of the state changes, each time parsed once per archive version. 27.12: every
+    question used to parse all the records again (0.005 s and growing daily; the replay check took 36 s)."""
+    if _steps['rows'] is rows: return _steps['ix']
+    ts, cs = [], []
+    for c in rows:
+        if c.get('type') or 'to' not in c: continue      # retraction / provisional_cleared / gap carry no state
+        try: ct = parse_t(c['at'])
+        except (ValueError, TypeError, KeyError): continue
+        ts.append(ct); cs.append(c)
+    ix = (ts, cs, [(parse_t(c['from']), parse_t(c['to']), c) for c in rows if c.get('type') == 'gap'],
+          all(a <= b for a, b in zip(ts, ts[1:])))
+    _steps['ix'] = ix; _steps['rows'] = rows             # rows last: another thread must not see new rows with an old index
+    return ix
+
+
 def rules_api(q, parse_t, now):
     tab = rules()
     if not tab: return 503, {'error': 'rules table not built yet'}
@@ -131,17 +150,17 @@ def asof_api(q, snaps, snap_gap, arch_path, known_bad, names, parse_t, now, know
     if bad: return 400, {'error': 'unknown region: ' + ','.join(bad), 'regions': '/api/v1/regions'}
     base = {'t': iso(t), 'rules': '/api/v1/rules?at=' + iso(t)}
     # base snapshot by data time; the recorder's liveness by its own ts (item 3: a stalled builder is not a dead recorder)
-    i = bisect.bisect_right([x[0] for x in snaps], t) - 1
-    j = bisect.bisect_right([x[1] for x in snaps], t) - 1
+    i = bisect.bisect_right(snaps, t, key=lambda x: x[0]) - 1
+    j = bisect.bisect_right(snaps, t, key=lambda x: x[1]) - 1
     rows = archive(arch_path)
     try: complete = parse_t(open(arch_path + '.complete_from').read().strip())
     except (OSError, ValueError): complete = None          # item 4: no marker, no replay
     if i < 0:
         return {**base, 'known': False, 'reason': 'before the first snapshot (' + iso(snaps[0][0]) + ')' if snaps else 'no snapshots'}
     st, sts, a = snaps[i]
-    gaps = [c for c in rows if c.get('type') == 'gap']
+    times, recs, gaps, in_order = steps(rows, parse_t)
     def gap_in(t0, t1):
-        return [g for g in gaps if parse_t(g['from']) < t1 and parse_t(g['to']) > t0]
+        return [g for g0, g1, g in gaps if g0 < t1 and g1 > t0]
     recorder_alive = j >= 0 and (t - snaps[j][1]).total_seconds() <= snap_gap
     can_replay = complete is not None and st >= complete and not gap_in(st, t)
     if not recorder_alive and not can_replay:
@@ -150,10 +169,8 @@ def asof_api(q, snaps, snap_gap, arch_path, known_bad, names, parse_t, now, know
     state = {r: {'state': SNAP_K.get(v.rstrip('*'), v), 'stale': v.endswith('*'), 'from': 'snapshot'} for r, v in a.items()}
     applied = 0; gapr = set(); late = set()
     if can_replay:
-        for c in rows:
-            if c.get('type') or 'to' not in c: continue      # retraction / provisional_cleared / gap carry no state
-            try: ct = parse_t(c['at'])
-            except (ValueError, TypeError, KeyError): continue
+        lo, hi = (bisect.bisect_right(times, st), bisect.bisect_right(times, t)) if in_order else (0, len(times))
+        for ct, c in zip(times[lo:hi], recs[lo:hi]):
             if ct <= st or ct > t: continue
             r = c['region']; prev = state.get(r, {}).get('state', 'clear')
             if c['to'] == prev: late.add(r); continue          # item 6: already in the base, a late or repeated record

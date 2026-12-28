@@ -45,7 +45,7 @@ Telling clients about updates: clients are anonymous (no IP addresses are kept),
 in-band: a short "api_notice" object in JSON answers for 14 days after a changelog entry that has a "notice", a
 "notice" event on stream connect, an X-API-Notice header, and Link rel="version-history" to the changelog.
 """
-import json, os, sys, time, glob, threading, hashlib, subprocess, re, bisect, datetime as dt
+import html, json, os, sys, time, glob, threading, hashlib, subprocess, re, bisect, datetime as dt
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlsplit, parse_qs, unquote, quote, urlencode
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -457,6 +457,8 @@ class Store:
                     ca = (cleared or {}).get(r)
                     c['ended'] = 'all_clear' if ca else 'dropped'
                     if ca: c['cleared_at'] = ca
+                    cb = ((self.live or {}).get('cleared_by') or {}).get(r)   # 28.12: Adygea ends with Krasnodar Krai's all-clear, nobody posted its own
+                    if ca and cb: c['all_clear_from'] = cb
                     cd_ = ((self.live or {}).get('cleared_declared') or {}).get(r)   # #957: the time the authority states
                     if ca and cd_: c['cleared_declared_at'] = cd_
                     if (old.get(r) or {}).get('stale'): c['was_stale'] = True
@@ -625,7 +627,9 @@ class Store:
                 ws = [w for w in missed if w[2] == r and w[0] < e and w[1] > s]
                 c['restored_reason'] = '; '.join(dict.fromkeys(w[4] for w in ws))
                 if c['restored_minutes'] >= c['minutes_in_range']: c['decided_by'] = 'official'
-                if c.get('ended') is None and c.get('end') and not c.get('end_unknown') and any(abs(e - w[1]) <= step for w in ws): c['ended'] = 'all_clear'
+                if c.get('ended') is None and c.get('end') and not c.get('end_unknown') and any(abs(e - w[1]) <= step for w in ws):
+                    # 28.12 (Smolensk 27.12): a governor declared the danger and nobody lifted it; that end is ours, not an all-clear
+                    c['ended'] = 'dropped' if any(abs(e - w[1]) <= step and 'no all-clear' in w[4] for w in ws) else 'all_clear'
 
     def label_retracted(self, res, t0, t1):
         """22.12: /v1/changes, /v1/asof and the daily dataset honoured known_bad.tsv, but /v1/history and /v1/stats gave the
@@ -777,7 +781,7 @@ def legacy(q):
     if q.get('series', [''])[0] == '0': out.pop('series', None); out.pop('missile_series', None)
     if want:
         known = set(S.names) | set(j.get('active', {})) | set(j.get('cleared', {}))
-        for k in ('active', 'cleared', 'missile_recent', 'missile_relay', 'official_sources'):
+        for k in ('active', 'cleared', 'missile_recent', 'missile_relay', 'uav_relay', 'official_sources'):
             if isinstance(out.get(k), dict): out[k] = {r: v for r, v in out[k].items() if r in want}
         if isinstance(out.get('official_regions'), list): out['official_regions'] = [r for r in out['official_regions'] if r in want]
         unknown = [r for r in want if r not in known]
@@ -835,10 +839,14 @@ def region_state(r, j):
             log_provisional(r, a.get('since'), why)
     c = (j.get('cleared') or {}).get(r)
     if c: st['cleared_at'] = c
+    cb = (j.get('cleared_by') or {}).get(r)
+    if c and cb and not a: st['all_clear_from'] = cb
     m = (j.get('missile_recent') or {}).get(r)
     if m: st['missile_declared_at'] = m
     mr = (j.get('missile_relay') or {}).get(r)   # 22.12: >= 2 relays declare missile danger now, the official channel has not
     if mr: st['missile_relay'] = mr
+    ur = (j.get('uav_relay') or {}).get(r)   # 28.12: the same for UAV danger
+    if ur: st['uav_relay'] = ur
     return st
 
 def history_coverage(t0, t1, regions):
@@ -943,9 +951,9 @@ def alert_text(st, L, warn=None):
         return (f"{name}: есть ли тревога, сейчас неизвестно, данные не обновляются{' с ' + w if w else ''}. Последнее известное состояние: {last}." if ru else
                 f"{name}: whether there is an alert is unknown now, the data stopped updating{' at ' + w if w else ''}. Last known state: {last}.")
     if k == 'clear':
-        c = st.get('cleared_at')
-        return (f"{name}: тревога сейчас не объявлена." + (f" Последняя закончилась в {at(c)}." if c else '') if ru else
-                f"{name}: no alert is declared now." + (f" The last one ended at {at(c)}." if c else ''))
+        c = st.get('cleared_at'); cb = st.get('all_clear_from'); nb = (S.names.get(cb) or {}).get('ru' if ru else 'en') or cb
+        return (f"{name}: тревога сейчас не объявлена." + (f" Последняя закончилась в {at(c)}." if c else '') + (f" Отбой объявил соседний регион ({nb}), отдельного отбоя здесь не было." if cb else '') if ru else
+                f"{name}: no alert is declared now." + (f" The last one ended at {at(c)}." if c else '') + (f" The all-clear was given by the neighbouring region ({nb}); none was posted for this one." if cb else ''))
     out = f"{name}: " + ({'uav': 'опасность БПЛА', 'missile': 'ракетная опасность'}.get(k, 'ракетная опасность и опасность БПЛА') if ru else
                          {'uav': 'UAV danger', 'missile': 'missile danger'}.get(k, 'missile and UAV danger'))
     if st.get('since'): out += (' с ' if ru else ' since ') + at(st['since'])
@@ -954,6 +962,25 @@ def alert_text(st, L, warn=None):
     elif st.get('source') != 'official': out += ' По новостным каналам, не из официального источника.' if ru else ' From news relays, not from an official channel.'
     if st.get('stale'): out += ' Подтверждений давно нет, тревога могла уже закончиться.' if ru else ' Not confirmed for hours, it may already be over.'
     return out
+
+def page_line(q):
+    """28.12 (#1306): the state as one HTML-escaped sentence that the web server puts into the alert pages as they are served, for readers
+    that run no scripts: ChatGPT and other fetchers saw only 'Loading...'. With region= one region, without it the whole list. The time of
+    the data is always in it, and old data says 'unknown', never 'no alert'. Not a public endpoint: only the web server calls it."""
+    L = 'ru' if q.get('lang', [''])[0] == 'ru' else 'en'; ru = L == 'ru'; j = S.live; warn = data_warning(); upd = j.get('updated')
+    if not upd: return None
+    t = parse_t(upd); as_of = (t + dt.timedelta(hours=3)).strftime('%H:%M МСК %d.%m.%Y') if ru else t.strftime('%H:%M UTC on %d %b %Y')
+    r = q.get('region', [''])[0]
+    if r:
+        if r not in S.names: return None
+        out = alert_text(region_state(r, j), L, warn)
+    elif warn: out = 'Где сейчас объявлена тревога, неизвестно: данные не обновляются.' if ru else 'Where alerts are declared is unknown now: the data stopped updating.'
+    else:
+        act = j.get('active') or {}
+        word = lambda c: {'uav': 'БПЛА', 'missile': 'ракеты'}.get(Store.kind(act[c]), 'БПЛА и ракеты') if ru else {'uav': 'UAV', 'missile': 'missile'}.get(Store.kind(act[c]), 'UAV and missile')
+        rows = sorted(((S.names.get(c) or {}).get(L) or c) + ' (' + word(c) + ((', давно без подтверждения' if ru else ', not confirmed for hours') if act[c].get('stale') else '') + ')' for c in act)
+        out = (('Сейчас тревога объявлена в регионах: ' if ru else 'Alerts are declared now in: ') + ', '.join(rows) + '.') if rows else ('Сейчас ни в одном регионе тревога не объявлена.' if ru else 'No region has a declared alert now.')
+    return html.escape(out + (f' Данные на {as_of}.' if ru else f' Data as of {as_of}.'))
 
 NET_F = os.path.join(LIVE, 'internet.json'); NET_EV_F = os.path.join(LIVE, 'internet_events.jsonl')
 NET_NOTE = ('Mobile-internet restrictions as announced by official regional channels (governor, regional MChS), region level only. '
@@ -2227,6 +2254,8 @@ class Handler(BaseHTTPRequestHandler):
         self.head = head
         u = urlsplit(self.path); path = u.path.rstrip('/') or '/'; q = clean_q(parse_qs(u.query[:4096]))
         self.legacy = path == '/api/alerts'; self.canon = None
+        if path == '/api/v1/_pageline':   # before count(): our own pages, not an API client
+            b = page_line(parse_qs(u.query[:512])); return self.send_text(200 if b else 503, 'text/html', (b or '').encode(), 0)
         self.count()
         try:
             g = guess(path, q)

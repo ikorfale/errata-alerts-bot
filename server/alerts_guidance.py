@@ -63,6 +63,8 @@ C = {
                  'ru': 'Предварительно: первая за 14 дней тревога в регионе (или одна из пачки таких), видна только агрегаторам. Показана сразу, но ошибка агрегатора здесь вероятнее обычного; сверьтесь с официальным каналом.'},
  'missile_relay': {'en': 'News channels report missile danger here right now (missile_relay), but the region\'s official channel has not declared it. It may confirm in a few minutes or not at all. To be safe, act as for missile danger until this is clear.',
                    'ru': 'Новостные каналы прямо сейчас сообщают о ракетной опасности в регионе (missile_relay), но официальный канал её не объявлял. Он может подтвердить её через несколько минут или не подтвердить вовсе. Пока неясно, безопаснее действовать как при ракетной опасности.'},
+ 'uav_relay': {'en': 'News channels report drone danger here right now (uav_relay), but the region\'s official channel has not declared it. It may confirm later or not at all. To be safe, act as for drone danger until this is clear.',
+               'ru': 'Новостные каналы прямо сейчас сообщают об опасности БПЛА в регионе (uav_relay), но официальный канал её не объявлял. Он может подтвердить её позже или не подтвердить вовсе. Пока неясно, безопаснее действовать как при опасности БПЛА.'},
  'missile_earlier': {'en': 'News channels listed missile danger here within the last 12 hours (missile_declared_at). Missile regimes are short and can return without much notice.',
                      'ru': 'За последние 12 часов новостные каналы уже сообщали здесь о ракетной опасности (missile_declared_at). Ракетные режимы короткие и могут вернуться почти без предупреждения.'},
  'aviation': {'en': 'The official post also speaks of aviation danger (air raid); it is shown on the UAV layer. Act as for missile danger if you can.',
@@ -102,6 +104,7 @@ def caveat_keys(st, now_iso=None):
         if st.get('aviation') or st.get('air_raid'): k.append('aviation')
         if st.get('mchs_note'): k.append('mchs_note')
     if st.get('missile_relay'): k.append('missile_relay')
+    if st.get('uav_relay'): k.append('uav_relay')
     elif st.get('missile_declared_at') and 'missile' not in st.get('state', ''): k.append('missile_earlier')
     if not on and st.get('cleared_at'): k.append('just_cleared')
     if not on and st.get('region') in BORDER: k.append('border')
@@ -135,6 +138,7 @@ def table():
                                   'relay': 'state on and source is not official', 'provisional': 'provisional=true',
                                   'aviation': 'aviation or air_raid true', 'mchs_note': 'mchs_note present',
                                   'missile_relay': 'missile_relay present: two or more news relays declare missile danger, the official channel has not',
+                                  'uav_relay': 'uav_relay present: two or more news relays report drone danger, the official channel has not declared it',
                                   'missile_earlier': 'missile_declared_at present, no missile now and no missile_relay',
                                   'just_cleared': 'state clear and cleared_at present (kept 3 hours)',
                                   'border': 'state clear in ' + ' or '.join(sorted(BORDER)) + '; the first what_to_do line is replaced too',
