@@ -67,7 +67,7 @@ LIVE = os.environ.get('ALERTS_DATA_DIR', './data')
 NAMES_F = os.environ.get('ALERTS_REGIONS_FILE', './data/alerts-regions.json')
 PORT = int(os.environ.get('ALERTS_API_PORT', 8793))
 DOCS = 'https://api.errata.page/docs/'
-MAX_STREAMS = 300
+MAX_STREAMS = 600   # 28.12 lab/crowd: streams + waiters + 64 keep-alive must stay below TasksMax (1500) of the unit, or every request gets 502
 SNAP_GAP = 15 * 60          # a hole longer than this in the 5-minute snapshots ends an interval (unknown, not "clear")
 UTC = dt.timezone.utc
 CHANGELOG_F = os.environ.get('ALERTS_CHANGELOG_FILE', './data/api_changelog.json')
@@ -2098,7 +2098,7 @@ def memo(kind, path, q, fn, ttl=30):
         RC[key] = (ver, time.monotonic() + ttl, out)
     return out
 
-WAIT_LOCK = threading.Lock(); MAX_WAITERS = 200   # long-poll holders (13.12)
+WAIT_LOCK = threading.Lock(); MAX_WAITERS = 300   # long-poll holders (13.12)
 # 21.12: Last-Modified / If-Modified-Since. The time a URL's body (its ETag) was first served by this process;
 # feed readers, wget -N, curl -z and some HTTP caches know only dates, not ETags. After a restart the clock
 # starts again (a client gets one full 200, never a false 304). One entry per URL, capped.
