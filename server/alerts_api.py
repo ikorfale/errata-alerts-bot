@@ -559,10 +559,11 @@ class Store:
             self.wcache[key] = r
         return r
 
-    def intervals(self, t0, t1, regions=None, rows=None):
+    def intervals(self, t0, t1, regions=None, rows=None, spans=False):
         """Alert intervals per region from the 5-minute snapshots overlapping [t0, t1]. Each: start, end (None if
         still on), kind seen (uav/missile/uav+missile), stale (went >4 h without update at some point), open_start/
-        open_end when a snapshot gap or the window edge cut it."""
+        open_end when a snapshot gap or the window edge cut it. spans=True (internal, /v1/summary) keeps _ms = [from, to] of the
+        missile danger inside the range and _bad = [from, to, kinds] of the parts that were never true."""
         if rows is None:
             with self.lock: rows = self.snaps
         # 11.12: start at the first snapshot inside the 2-day lead-in (bisect) instead of walking all ~11k rows;
@@ -584,7 +585,7 @@ class Store:
                 if prev_t is not None and prev_t < t1:
                     for c in cur.values():
                         left = (t1 - max(prev_t, t0)).total_seconds() / 60
-                        if c['_m']: c['_mm'] += left
+                        if c['_m']: c['_mm'] += left; c['_ms'].append([max(prev_t, t0), t1])
                         if c['_r']: c['_rm'] += left
                 for r in [r for r in cur if r not in a and not any(w[2] == r and w[0] <= t < w[1] for w in missed)]: close(r, t)
                 prev_t = t; continue
@@ -593,13 +594,15 @@ class Store:
             for r, c in cur.items():   # missile time: the step after a snapshot that showed missile danger, inside the range
                 if c['_m'] and prev_t is not None and t > t0 and prev_t < t1:
                     c['_mm'] += (min(t, t1) - max(prev_t, t0)).total_seconds() / 60
+                    if c['_ms'] and c['_ms'][-1][1] >= max(prev_t, t0): c['_ms'][-1][1] = min(t, t1)
+                    else: c['_ms'].append([max(prev_t, t0), min(t, t1)])
                 if c['_r'] and prev_t is not None and t > t0 and prev_t < t1:
                     c['_rm'] += (min(t, t1) - max(prev_t, t0)).total_seconds() / 60
             a, hit = with_missed(t, a, missed) if missed else (a, ())
             for r, s in a.items():
                 if regions and r not in regions: continue
                 k = {'u': 'uav', 'm': 'missile', 'b': 'uav+missile'}.get(s[:1], 'uav')
-                if r not in cur: cur[r] = {'start': iso(t), 'kinds': {k}, 'stale': False, '_mm': 0.0, '_rm': 0.0}
+                if r not in cur: cur[r] = {'start': iso(t), 'kinds': {k}, 'stale': False, '_mm': 0.0, '_rm': 0.0, '_ms': []}
                 else: cur[r]['kinds'].add(k)
                 cur[r]['_m'] = k != 'uav'; cur[r]['_r'] = r in hit
                 if s.endswith('*'): cur[r]['stale'] = True
@@ -619,6 +622,7 @@ class Store:
                 s, e2 = max(parse_t(c['start']), t0), min(e, t1)
                 c['minutes_in_range'] = round((e2 - s).total_seconds() / 60)
                 c['missile_minutes_in_range'] = round(c.pop('_mm', 0)); c.pop('_m', None)
+                if spans: c['_bad'] = []
                 rm = round(c.pop('_rm', 0)); c.pop('_r', None)
                 if rm: c['restored_minutes'] = min(rm, c['minutes_in_range'])
                 keep.append(c)
@@ -627,6 +631,9 @@ class Store:
         self.label_ended(res)
         self.label_retracted(res, t0, t1)
         self.label_restored(res, missed)
+        if not spans:
+            for L in res.values():
+                for c in L: c.pop('_ms', None)
         return res
 
     def label_restored(self, res, missed):
@@ -659,9 +666,12 @@ class Store:
                     m = (min(e, b, t1) - max(s, a, t0)).total_seconds() / 60
                     if m <= 0 and not whole: continue
                     m = c['minutes_in_range'] if whole else round(m)
+                    # 29.12: only the missile minutes inside the withdrawn window; m itself also ate real ones after it (Crimea 16.12, 15 min)
+                    mm = m if whole else round(sum(max(0, (min(q, b) - max(p, a)).total_seconds()) for p, q in c.get('_ms', [])) / 60)
+                    if '_bad' in c: c['_bad'].append([a, b, w['kinds']])
                     c['retracted'] = 'all' if whole else c.get('retracted', 'part')
                     c['retracted_minutes'] = min(c['minutes_in_range'], c.get('retracted_minutes', 0) + (0 if w['kinds'] else m))
-                    c['retracted_missile_minutes'] = min(c['missile_minutes_in_range'], c.get('retracted_missile_minutes', 0) + (m if not w['kinds'] or 'missile' in w['kinds'] else 0))
+                    c['retracted_missile_minutes'] = min(c['missile_minutes_in_range'], c.get('retracted_missile_minutes', 0) + (mm if not w['kinds'] or 'missile' in w['kinds'] else 0))
                     c['retracted_reason'] = '; '.join(x for x in (c.get('retracted_reason'), w['reason']) if x)
 
     def label_ended(self, res):
@@ -949,7 +959,7 @@ def summary_api(q, meta):
     """29.12: last night (or a day, or 24 h) counted and said in one text; tools/alerts_summary.py. Alerts that were never true are left out."""
     with S.lock: first = S.snaps[0][0] if S.snaps else None
     code, o = alerts_summary.build({**q, '_codes': [c for c in filt_regions(q) if c in S.names]}, now(),
-        lambda a, b, want: never_true_out(S.intervals(a, b, want)),
+        lambda a, b, want: never_true_out(S.intervals(a, b, want, spans=True)),
         lambda r, ru: (S.names.get(r) or {}).get('ru' if ru else 'en') or r,
         lambda a, b: history_coverage(a, b, [])['gap_minutes'] > 0, first)
     return (code, {**o, 'docs': DOCS}) if code != 200 else {**meta, **o}

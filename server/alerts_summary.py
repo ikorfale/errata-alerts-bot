@@ -34,20 +34,33 @@ def dur(m, ru):
     h, k = divmod(int(m), 60)
     return ' '.join(x for x in ((f'{h} ч' if ru else f'{h} h') if h else '', (f'{k} мин' if ru else f'{k} min') if k or not h else '') if x)
 
+def minus(L, bad):
+    """The parts of the spans L that lie outside every span in bad."""
+    for p, q in bad: L = [x for s, e in L for x in ((s, min(e, p)), (max(s, q), e)) if x[0] < x[1]]
+    return L
+
+def true_spans(c, a, b):
+    """-> ([(from, to)] when an alert really was on, [(from, to)] of missile danger inside it); withdrawn parts are cut out."""
+    bad = c.get('_bad', []); s, e = max(P(c['start']), a), min(P(c['end']), b) if c.get('end') else b
+    ms = [(max(p, s), min(q, e)) for p, q in c.get('_ms', []) if max(p, s) < min(q, e)]
+    return minus([(s, e)], [x[:2] for x in bad if not x[2]]), minus(ms, [x[:2] for x in bad if not x[2] or 'missile' in x[2]])
+
 def rows(ints, a, b):
     """One row per region; minutes that were never true (retracted) are left out."""
     out = []
     for r, L in ints.items():
-        al = mi = mm = 0; first = last = None; on = was = False; ends = set(); spans = []
+        al = mi = mm = 0; on = was = False; ends = set(); spans = []; pub = []
         for c in L:
             m = c['minutes_in_range'] - c.get('retracted_minutes', 0)
             if m <= 0: continue
-            s, e = max(P(c['start']), a), min(P(c['end']), b) if c.get('end') else b
-            al += 1; mi += m; mm += max(0, c['missile_minutes_in_range'] - c.get('retracted_missile_minutes', 0)); spans.append((s, e))
-            first = min(first or s, s); last = max(last or e, e); on = on or not c.get('end') or P(c['end']) > b; was = was or P(c['start']) < a
+            sp, ms = true_spans(c, a, b)
+            if not sp: continue
+            al += 1; mi += m; mm += max(0, c['missile_minutes_in_range'] - c.get('retracted_missile_minutes', 0)); spans += sp
+            for s, e in sp: pub.append({'from': Z(s), 'to': Z(e), 'missile': [[Z(max(p, s)), Z(min(q, e))] for p, q in ms if max(p, s) < min(q, e)]})
+            on = on or ((not c.get('end') or P(c['end']) > b) and sp[-1][1] >= b); was = was or (P(c['start']) < a and sp[0][0] <= a)
             if c.get('end') and P(c['end']) <= b and (c.get('end_unknown') or c.get('ended') == 'dropped'): ends.add('unknown')
-        if al: out.append({'region': r, 'alerts': al, 'minutes': mi, 'missile_minutes': mm, **({'on_at_start': True} if was else {}), 'first_start': Z(first), 'on_at_end': on,
-                           **({} if on else {'last_end': Z(last)}), 'end_uncertain': bool(ends), '_s': spans})
+        if al: out.append({'region': r, 'alerts': al, 'minutes': mi, 'missile_minutes': mm, **({'on_at_start': True} if was else {}), 'first_start': Z(min(x[0] for x in spans)), 'on_at_end': on,
+                           **({} if on else {'last_end': Z(max(x[1] for x in spans))}), 'end_uncertain': bool(ends), 'spans': pub, '_s': spans})
     return sorted(out, key=lambda x: (-x['minutes'], x['region']))
 
 def peak(rs):
@@ -115,4 +128,4 @@ def build(q, t, intervals, name, coverage_gap, data_from):
                  'count': len(rs), 'missile_regions': sum(x['missile_minutes'] > 0 for x in rs), 'region_hours': round(sum(x['minutes'] for x in rs) / 60, 1),
                  'peak': pk, 'data_gap': gap, 'regions': rs,
                  'note': 'declared alerts from 5-minute snapshots (+-5 min); night = 21:00-09:00 Moscow time, named by its morning; without date the latest finished one. '
-                         'end_uncertain = an alert ended without a published all-clear or our data stopped, so minutes are an upper bound. on_at_start = it was already on when the period began; first_start is then the start of the period. A region missing here had no declared alert that we saw; that is not proof of calm.'}
+                         'end_uncertain = an alert ended without a published all-clear or our data stopped, so minutes are an upper bound. on_at_start = it was already on when the period began; first_start is then the start of the period. spans = when the alert was on inside the period; missile = the parts of it under missile danger. A region missing here had no declared alert that we saw; that is not proof of calm.'}
