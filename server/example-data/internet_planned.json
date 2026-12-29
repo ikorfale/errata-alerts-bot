@@ -1,6 +1,6 @@
 {"about": {"en": "Advance official statements about mobile internet on set dates (now: the New Year holidays), one per region, checked by hand. Only a named office counts; press retellings without one are left out.",
            "ru": "Официальные заявления заранее о мобильном интернете в определённые даты (сейчас: новогодние праздники), по регионам, проверены вручную. Нужен названный орган власти; пересказы прессы без него не включены."},
- "checked": "2026-12-25",
+ "checked": "2026-12-29",
  "items": [
   {"region": "RU-KHA", "says": "possible", "from": "2026-12-31", "to": "2027-01-10", "dates_exact": false, "said_at": "2026-12-21T07:51:09Z",
    "by": {"en": "Khabarovsk Krai Ministry of Digital Development and Communications", "ru": "Минцифры Хабаровского края"}, "source_url": "https://t.me/mitiskhv/5598", "primary": true,
@@ -9,5 +9,9 @@
   {"region": "RU-SPE", "says": "none_known", "from": "2026-12-31", "to": "2027-01-10", "dates_exact": false, "said_at": "2026-12-23",
    "by": {"en": "St Petersburg Committee for Law and Order (Kirill Zubkov, at a TASS press conference)", "ru": "Комитет по вопросам законности Санкт-Петербурга (Кирилл Зубков, пресс-конференция в ТАСС)"}, "source_url": "https://www.fontanka.ru/2026/12/23/76852423/", "primary": false,
    "text": {"en": "A city official said on 23 December that there was no information at that moment about restrictions during the New Year holidays. That is not a promise that there will be none.",
-            "ru": "Представитель города сказал 23 декабря, что на тот момент информации об ограничениях в новогодние праздники нет. Это не обещание, что их не будет."}}
+            "ru": "Представитель города сказал 23 декабря, что на тот момент информации об ограничениях в новогодние праздники нет. Это не обещание, что их не будет."}},
+  {"region": "RU-UD", "says": "none_planned", "from": "2026-12-31", "to": "2027-01-01", "dates_exact": true, "said_at": "2026-12-25",
+   "by": {"en": "Ministry of Digital Development of Udmurtia (via the republic's Regional Management Centre)", "ru": "Минцифры Удмуртии (через Центр управления регионом)"}, "source_url": "https://www.kommersant.ru/doc/9208687", "primary": false,
+   "text": {"en": "Answering rumours of a New Year shutdown, the ministry said on 25 December that no additional limits on wireless access are planned. This covers new measures only: local media say the limits already in force in the republic stay.",
+            "ru": "В ответ на слухи об отключении в Новый год министерство сообщило 25 декабря: дополнительных мер по ограничению беспроводного доступа к сети вводить не планируется. Речь только о новых мерах: по данным местных СМИ, прежние ограничения в республике действуют."}}
  ]}

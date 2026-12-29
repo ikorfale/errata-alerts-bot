@@ -1189,10 +1189,10 @@ def planned_api(q, meta):
             'We found no advance official statement for this region. That does not mean there will be no restrictions.')})
         rows.append(row)
     return {**meta, 'about': j['about']['ru' if ru else 'en'], 'checked': j['checked'], 'count': len(items), 'regions': rows,
-            'note': ('possible: орган власти предупредил о возможных ограничениях; none_known: орган власти сказал, что сведений об ограничениях нет; '
+            'note': ('possible: орган власти предупредил о возможных ограничениях; none_known: орган власти сказал, что сведений об ограничениях нет; none_planned: орган власти сказал, что новых ограничений не планирует; '
                      'not_found: заявления мы не нашли. dates_exact=false: точных дат власти не назвали, from и to обозначают праздники целиком. '
                      'Что объявлено сейчас: /api/v1/internet.' if ru else
-                     'possible: an office warned that restrictions may happen; none_known: an office said it knows of none; not_found: we found no '
+                     'possible: an office warned that restrictions may happen; none_known: an office said it knows of none; none_planned: an office said it plans no new ones; not_found: we found no '
                      'statement. dates_exact=false: officials gave no exact dates, from and to cover the holidays as a whole. '
                      'What is announced right now: /api/v1/internet.')}
 
