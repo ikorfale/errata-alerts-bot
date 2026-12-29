@@ -4481,6 +4481,46 @@
     }
    }
   },
+  "/api/v1/corrections": {
+   "get": {
+    "summary": "Periods of the published alert history that were changed afterwards, and the UTC days to fetch again",
+    "parameters": [
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "region codes",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "since",
+      "in": "query",
+      "required": false,
+      "description": "date or ISO time: only corrections made on or after that day",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "app",
+      "in": "query",
+      "required": false,
+      "description": "optional name of your app (letters, digits, . _ -, up to 40), for clients whose User-Agent is a library default; ignored for caching. Without it such a client gets a generated nickname, returned in X-Client-Name",
+      "schema": {
+       "type": "string",
+       "maxLength": 40
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
   "/api/v1/changelog": {
    "get": {
     "summary": "API changelog (JSON); .atom for a feed reader",
