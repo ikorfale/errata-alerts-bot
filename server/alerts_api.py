@@ -62,6 +62,7 @@ import alerts_mcp        # 11.12: MCP server at /mcp (Streamable HTTP, stateless
 import alerts_a2a        # 18.12: A2A agent at /a2a, card at /.well-known/agent-card.json
 import alerts_locate     # 16.12: /v1/locate, point -> region
 import api_uniq          # 06.12: distinct anonymous clients per day (keyed hash of CF-Connecting-IP, never the address)
+import transport_api      # 29.12: airports (Rosaviatsia) and the Crimean Bridge road, official channels
 import region_names       # 26.12: a region given in words (Москва, Belgorod) -> code
 
 LIVE = os.environ.get('ALERTS_DATA_DIR', './data')
@@ -968,6 +969,7 @@ def page_line(q):
     """28.12 (#1306): the state as one HTML-escaped sentence that the web server puts into the alert pages as they are served, for readers
     that run no scripts: ChatGPT and other fetchers saw only 'Loading...'. With region= one region, without it the whole list. The time of
     the data is always in it, and old data says 'unknown', never 'no alert'. Not a public endpoint: only the web server calls it."""
+    if q.get('what', [''])[0] in ('airports', 'bridge'): return transport_api.line(q['what'][0], 'ru' if q.get('lang', [''])[0] == 'ru' else 'en')
     L = 'ru' if q.get('lang', [''])[0] == 'ru' else 'en'; ru = L == 'ru'; j = S.live; warn = data_warning(); upd = j.get('updated')
     if not upd: return None
     t = parse_t(upd); as_of = (t + dt.timedelta(hours=3)).strftime('%H:%M МСК %d.%m.%Y') if ru else t.strftime('%H:%M UTC on %d %b %Y')
@@ -1495,7 +1497,7 @@ def insight_short(r):
     keep = ('label', 'day_hours', 'baseline_median_hours', 'week_hours', 'week_change_pct', 'peak_hours_msk', 'night_share', 'median_alert_minutes_28d')
     return {'day': o['day'], **{k: x[k] for k in keep if k in x}, 'more': '/api/v1/insights?region=' + r}
 
-REGION_FILTERED = ('/api/v1/active', '/api/v1/changes', '/api/v1/stats', '/api/v1/anomalies', '/api/v1/insights', '/api/v1/rules', '/api/v1/latency', '/api/v1/quality', '/api/v1/corrections')
+REGION_FILTERED = ('/api/v1/airports', '/api/v1/airports/history', '/api/v1/active', '/api/v1/changes', '/api/v1/stats', '/api/v1/anomalies', '/api/v1/insights', '/api/v1/rules', '/api/v1/latency', '/api/v1/quality', '/api/v1/corrections')
 _NOW_ONLY = ('t', 'at', 'date', 'from', 'to', 'since')
 TIME_IGNORED = {'/api/v1/active': _NOW_ONLY, '/api/v1/history': ('t', 'at', 'date', 'since'), '/api/v1/stats': ('t', 'at', 'date', 'since')}
 TIME_HINT = {'/api/v1/active': 'it is the current state; for a past moment use /v1/asof?t=ISO, for a range /v1/history?from=&to=',
@@ -1520,7 +1522,7 @@ def api(path, q):
     meta = {'updated': upd, 'docs': DOCS}
     n = notice()
     if n: meta['api_notice'] = n
-    if not path.startswith(('/api/v1/internet', '/api/v1/connectivity', '/api/v1/changelog')):   # those have their own source and age
+    if not path.startswith(('/api/v1/internet', '/api/v1/connectivity', '/api/v1/changelog', '/api/v1/airports', '/api/v1/bridge')):   # those have their own source and age
         w = data_warning()
         if w: meta['data_warning'] = w
     # 20.12 synthesis (history?region=all gave {"ALL": []}): a mistyped code must never read as "no alerts". Probe that day:
@@ -1550,6 +1552,8 @@ def api(path, q):
     if path == '/api/v1/internet/whitelist': return wl_api(q, meta)
     if path == '/api/v1/internet/planned': return planned_api(q, meta)
     if path == '/api/v1/corrections': return corrections_api(q, meta)
+    if path in ('/api/v1/airports', '/api/v1/airports/history'): return transport_api.airports_api(path, q, meta, set(filt_regions(q)))
+    if path == '/api/v1/bridge': return transport_api.bridge_api(q, meta)
     if path in ('/api/v1/internet', '/api/v1/internet/history', '/api/v1/internet/stats'): return net_api(path, q, meta)
     if path in ('/api/v1/connectivity', '/api/v1/connectivity/history', '/api/v1/connectivity/stats'): return conn_api(path, q, meta)
     if path == '/api/v1/guidance': return {**meta, **alerts_guidance.table()}
@@ -1789,7 +1793,7 @@ ENDPOINTS = ['/api/v1/status', '/api/v1/regions', '/api/v1/active', f'/api/v1/re
              '/api/v1/stats.csv', f'/api/v1/history.csv?region={EX}', '/api/v1/archive', '/api/v1/archive.csv', f'/api/v1/calendar.ics?region={EX}',
              '/api/v1/internet', '/api/v1/internet/history', '/api/v1/internet/stats', '/api/v1/internet/whitelist', '/api/v1/internet/planned', f'/api/v1/simple?region={EX}&what=internet',
              '/api/v1/connectivity', f'/api/v1/connectivity/history?region={EX}', '/api/v1/connectivity/stats', f'/api/v1/simple?region={EX}&what=connectivity',
-             '/api/v1/insights', '/api/v1/anomalies', '/api/v1/quality?days=7', '/api/v1/latency?days=7', '/api/v1/asof?t=2026-12-20T18:00:00Z', '/api/v1/rules', '/api/v1/guidance', '/api/v1/corrections', '/api/v1/changelog', '/api/v1/changelog.atom', '/api/v1/openapi.json', '/api/v1/openapi.yaml', '/.well-known/api-catalog', '/api/alerts/']
+             '/api/v1/insights', '/api/v1/anomalies', '/api/v1/quality?days=7', '/api/v1/latency?days=7', '/api/v1/asof?t=2026-12-20T18:00:00Z', '/api/v1/rules', '/api/v1/guidance', '/api/v1/corrections', '/api/v1/airports', '/api/v1/airports?airport=SVO,KZN&lang=en', '/api/v1/airports/history?days=7', '/api/v1/airports.atom', '/api/v1/bridge', '/api/v1/changelog', '/api/v1/changelog.atom', '/api/v1/openapi.json', '/api/v1/openapi.yaml', '/.well-known/api-catalog', '/api/alerts/']
 ENDPOINTS_NOTE = f'every address here works as written; {EX} is an example region: take yours from /api/v1/regions. /api/alerts/ is the legacy format.'
 
 def text_api(path, q):
@@ -1828,6 +1832,11 @@ def text_api(path, q):
             body = 'missile' if any('missile' in k for k in ks) else 'uav' if on else 'clear'
         else: body = '1' if on else '0'
         return 200, 'text/plain', (body + '\n').encode(), 30
+    if path == '/api/v1/airports.atom':
+        cs = filt_regions(q)
+        if q.get('region') and not any(c in S.names for c in cs): return 400, 'text/plain', ('ERR unknown region ' + ','.join(cs) + '\n').encode(), 0
+        b = transport_api.atom(q, set(filt_regions(q)))
+        return (200, 'application/atom+xml', b, 60) if b else (400, 'text/plain', b'ERR unknown airport; the list: /v1/airports?all=1\n', 0)
     if path == '/api/v1/archive.csv':   # #1193: every closed alert since collection began, one file
         try: return 200, 'text/csv', open(ARCHIVE_F + '.csv', 'rb').read(), 3600
         except OSError: return 503, 'text/plain', b'ERR archive is being rebuilt; use /api/v1/history.csv?region=all&days=62\n', 0
@@ -1970,6 +1979,10 @@ def openapi():
         '/api/v1/anomalies': {'get': {'summary': "Live anomalies, rebuilt every 60 s by deterministic detectors (no AI): national_load (regions under alert now vs every snapshot of 28 days, with percentile and level usual/high/very_high/highest_28d; always in national{}), onset_wave (alerts started in the last hour vs rolling hours of 28 days), long_alert (current alert longer than 90% of the region's own 28-day episodes), odd_hour (started in a Moscow hour that held <5% of its onsets), flicker (>=4 on/off switches in an hour), stale_alert and source_dark (unknown, not all-clear). Each flag: value, norm, severity, EN/RU text", 'parameters': [reg, P('lang', 'ru or en: one text field'), P('min', 'medium or high: drop lower severities'), P('recent', 'hours 1-72: also the start/end log of flags')], 'responses': ok}},
         '/api/v1/latency': {'get': {'summary': 'Per-region delay of each step for official alerts: when the authority says the regime began (declared, if the post states it), when it posted, when our collector showed it; medians, 90th percentile and max in minutes, for onsets and all-clears', 'parameters': [reg, P('days', '1-30, default 7')], 'responses': ok}},
         '/api/v1/quality': {'get': {'summary': "Source-quality scorecard per region over the last N days: alert hours decided by the official channel vs news relays, stale-held hours, hours the official channel could not be read, how alerts ended (all-clear word vs dropped), collector lag, snapshot gaps, retracted hours, and flags. No single grade", 'parameters': [reg, P('days', '1-30, default 7')], 'responses': ok}},
+        '/api/v1/airports': {'get': {'summary': 'Airport restrictions announced by Rosaviatsia now: closed or by_agreement, since when, and how long past ones like it lasted; all=1 or airport= also gives open ones', 'parameters': [P('airport', 'IATA or ICAO codes, comma-separated, e.g. SVO,KZN'), P('region', 'region codes'), P('all', '1 lists every airport on record'), P('lang', 'ru or en: adds name and text, one ready sentence')], 'responses': ok}},
+        '/api/v1/airports/history': {'get': {'summary': 'Announced airport restrictions as intervals with links to both posts, since 17 Sep 2026', 'parameters': [P('airport', 'IATA or ICAO codes'), P('region', 'region codes'), P('days', '0.1-120, default 7')], 'responses': ok}},
+        '/api/v1/airports.atom': {'get': {'summary': 'Atom feed of airport restrictions introduced and lifted, last 3 days', 'parameters': [P('airport', 'IATA or ICAO codes'), P('region', 'region codes'), P('lang', 'ru or en')], 'responses': {'200': {'description': 'Atom XML'}}}},
+        '/api/v1/bridge': {'get': {'summary': 'Crimean Bridge road: open or closed, since when, vehicles waiting for inspection on each side, closures of the last days', 'parameters': [P('days', '0.1-120, default 7'), P('lang', 'ru or en: adds text, one ready sentence')], 'responses': ok}},
         '/api/v1/corrections': {'get': {'summary': 'Periods of the published alert history that were changed afterwards, and the UTC days to fetch again', 'parameters': [P('region', 'region codes'), P('since', 'date or ISO time: only corrections made on or after that day')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/changelog': {'get': {'summary': 'API changelog (JSON); .atom for a feed reader', 'responses': ok}},
         '/api/v1/stream': {'get': {'summary': 'Server-Sent Events: state, then change events. Each change/retraction/provisional_cleared event carries id: n (the change-log sequence); on reconnect send Last-Event-ID (or ?last_event_id=N) to receive every kept record after N', 'parameters': [reg, P('last_event_id', 'resume after this sequence n (same as the Last-Event-ID header)', False)], 'responses': {'200': {'description': 'text/event-stream'}}}},
@@ -2110,7 +2123,7 @@ def rc_evict():
 
 # 04.12: only parameters some endpoint reads are kept, each at most 5 values of 200 chars; an unknown parameter
 # (a cache-buster like ?_=123, junk) no longer makes a new cache key, so it cannot force a recompute per request.
-QS_KEEP = {'all', 'codes', 'fields', 'date', 'days', 'detail', 'full', 'guidance', 'lang', 'region', 'series', 'since', 'watched', 'what', 'from', 'to', 't', 'at', 'find', 'last_event_id', 'limit', 'min', 'recent', 'lat', 'lon', 'lng', 'latitude', 'longitude', 'll'}  # 14.12: min and recent of /v1/anomalies were dropped here since 11.12
+QS_KEEP = {'airport', 'all', 'codes', 'fields', 'date', 'days', 'detail', 'full', 'guidance', 'lang', 'region', 'series', 'since', 'watched', 'what', 'from', 'to', 't', 'at', 'find', 'last_event_id', 'limit', 'min', 'recent', 'lat', 'lon', 'lng', 'latitude', 'longitude', 'll'}  # 14.12: min and recent of /v1/anomalies were dropped here since 11.12
 
 def clean_q(q):
     # 10.12: days=30` (a backtick copied from Markdown, via a Bing chat answer) gave 400 on /v1/history.csv 17 times on 09.12;

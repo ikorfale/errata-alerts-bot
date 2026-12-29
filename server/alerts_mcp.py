@@ -70,6 +70,16 @@ TOOLS = [
                                                       'lon': {'type': 'number', 'minimum': -180, 'maximum': 180, 'description': 'longitude, e.g. 37.6173'},
                                                       'lang': LANG}, 'required': ['lat', 'lon']},
      'annotations': {'readOnlyHint': True, 'openWorldHint': False}},
+    {'name': 'get_airport_restrictions', 'title': 'Closed airports in Russia now',
+     'description': 'Airports where Rosaviatsia has restricted arrivals and departures now (closed, or flights by agreement only), since when, the announcement link, '
+                    'and how long past closures like it lasted. Give airport (IATA/ICAO, comma-separated) for particular ones: open, unknown (channel unreadable) and no_record '
+                    '(nothing announced, not the same as open) are then returned too. Not a flight status.',
+     'inputSchema': {'type': 'object', 'properties': {'airport': {'type': 'string', 'description': 'optional: IATA or ICAO codes, e.g. SVO,KZN'}, 'lang': LANG}},
+     'annotations': {'readOnlyHint': True, 'openWorldHint': False}},
+    {'name': 'get_crimean_bridge_status', 'title': 'Crimean Bridge road now',
+     'description': 'Whether the Crimean Bridge road is open or closed by its official channel, since when, vehicles waiting for inspection on the Taman and Kerch sides, closures of the last 7 days.',
+     'inputSchema': {'type': 'object', 'properties': {'lang': LANG}},
+     'annotations': {'readOnlyHint': True, 'openWorldHint': False}},
     {'name': 'get_service_status', 'title': 'Is the data fresh?',
      'description': 'Health of the alert feed: age of the last update in seconds, ok flag, number of active regions. Check it before '
                     'trusting a "clear" answer.',
@@ -170,6 +180,10 @@ def call(name, a, ctx):
             near = '; '.join(f"{x.get('region')} {x.get('name_' + lang) or x.get('name_en')} {x.get('distance_km')} km ({x.get('state')})" for x in e.get('nearest', []))
             raise ToolError(f"no region of this API at {lat}, {lon} (outside Russia's regions covered here, or at sea)" + (f'; nearest: {near}' if near else ''))
         return {k: v for k, v in r.items() if k not in ('docs', 'api_notice', 'insight')}
+    if name == 'get_airport_restrictions':
+        d = get('/api/v1/airports', {'lang': [lang], **({'airport': [str(a['airport'])]} if a.get('airport') else {})})
+        return {k: v for k, v in d.items() if k != 'docs'}
+    if name == 'get_crimean_bridge_status': return {k: v for k, v in get('/api/v1/bridge', {'lang': [lang]}).items() if k != 'docs'}
     if name == 'get_service_status':
         d = get('/api/v1/status')
         return {k: d.get(k) for k in ('updated', 'ok', 'age_seconds', 'refresh_seconds', 'regions_active', 'history_from')} | {k: d[k] for k in ('data_warning',) if k in d}
@@ -195,7 +209,7 @@ def one(msg, ctx):
         if name not in {t['name'] for t in TOOLS}: return rpc_error(id_, -32602, f'unknown tool: {name}')
         if not isinstance(a, dict): return rpc_error(id_, -32602, 'arguments must be an object')
         try:
-            out = call(name, a, ctx); out = {**out, 'caveat': CAVEAT}
+            out = call(name, a, ctx); out = out if name in ('get_airport_restrictions', 'get_crimean_bridge_status') else {**out, 'caveat': CAVEAT}   # those carry their own note
             return {'jsonrpc': '2.0', 'id': id_, 'result': {'content': [{'type': 'text', 'text': json.dumps(out, ensure_ascii=False)}],
                     'structuredContent': out, 'isError': False}}
         except (ToolError, ValueError, TypeError) as e:
