@@ -63,6 +63,7 @@ import alerts_a2a        # 18.12: A2A agent at /a2a, card at /.well-known/agent-
 import alerts_locate     # 16.12: /v1/locate, point -> region
 import api_uniq          # 06.12: distinct anonymous clients per day (keyed hash of CF-Connecting-IP, never the address)
 import transport_api      # 29.12: airports (Rosaviatsia) and the Crimean Bridge road, official channels
+import alerts_summary    # 29.12: /v1/summary, last night in one text
 import region_names       # 26.12: a region given in words (Москва, Belgorod) -> code
 
 LIVE = os.environ.get('ALERTS_DATA_DIR', './data')
@@ -574,9 +575,19 @@ class Store:
             if gap: c['end_unknown'] = True
             out.setdefault(r, []).append(c)
         for t, a in rows:
-            if t < t0 - dt.timedelta(days=2) or t > t1:
-                if t > t1: break
-                continue
+            if t < t0 - dt.timedelta(days=2): continue
+            if t > t1:   # 29.12: an alert still on at `to` ran to a real end later; it was given the last snapshot before `to` with end_unknown ("our snapshots stopped")
+                if not cur: break
+                if prev_t is not None and (t - prev_t).total_seconds() > SNAP_GAP:
+                    for r in list(cur): close(r, prev_t, gap=True)
+                    break
+                if prev_t is not None and prev_t < t1:
+                    for c in cur.values():
+                        left = (t1 - max(prev_t, t0)).total_seconds() / 60
+                        if c['_m']: c['_mm'] += left
+                        if c['_r']: c['_rm'] += left
+                for r in [r for r in cur if r not in a and not any(w[2] == r and w[0] <= t < w[1] for w in missed)]: close(r, t)
+                prev_t = t; continue
             if prev_t is not None and (t - prev_t).total_seconds() > SNAP_GAP:
                 for r in list(cur): close(r, prev_t, gap=True)
             for r, c in cur.items():   # missile time: the step after a snapshot that showed missile danger, inside the range
@@ -933,6 +944,15 @@ def live_context(iv, rs, t):
     else: out['note'] = 'fewer than 10 comparable episodes in 28 days: no percentages'
     out['precision'] = '+-5 min (snapshot step); descriptive, not a forecast of when it ends'
     return out
+
+def summary_api(q, meta):
+    """29.12: last night (or a day, or 24 h) counted and said in one text; tools/alerts_summary.py. Alerts that were never true are left out."""
+    with S.lock: first = S.snaps[0][0] if S.snaps else None
+    code, o = alerts_summary.build({**q, '_codes': [c for c in filt_regions(q) if c in S.names]}, now(),
+        lambda a, b, want: never_true_out(S.intervals(a, b, want)),
+        lambda r, ru: (S.names.get(r) or {}).get('ru' if ru else 'en') or r,
+        lambda a, b: history_coverage(a, b, [])['gap_minutes'] > 0, first)
+    return (code, {**o, 'docs': DOCS}) if code != 200 else {**meta, **o}
 
 def lang_names(q):
     L = q.get('lang', [''])[0]
@@ -1497,7 +1517,7 @@ def insight_short(r):
     keep = ('label', 'day_hours', 'baseline_median_hours', 'week_hours', 'week_change_pct', 'peak_hours_msk', 'night_share', 'median_alert_minutes_28d')
     return {'day': o['day'], **{k: x[k] for k in keep if k in x}, 'more': '/api/v1/insights?region=' + r}
 
-REGION_FILTERED = ('/api/v1/airports', '/api/v1/airports/history', '/api/v1/active', '/api/v1/changes', '/api/v1/stats', '/api/v1/anomalies', '/api/v1/insights', '/api/v1/rules', '/api/v1/latency', '/api/v1/quality', '/api/v1/corrections')
+REGION_FILTERED = ('/api/v1/summary', '/api/v1/airports', '/api/v1/airports/history', '/api/v1/active', '/api/v1/changes', '/api/v1/stats', '/api/v1/anomalies', '/api/v1/insights', '/api/v1/rules', '/api/v1/latency', '/api/v1/quality', '/api/v1/corrections')
 _NOW_ONLY = ('t', 'at', 'date', 'from', 'to', 'since')
 TIME_IGNORED = {'/api/v1/active': _NOW_ONLY, '/api/v1/history': ('t', 'at', 'date', 'since'), '/api/v1/stats': ('t', 'at', 'date', 'since')}
 TIME_HINT = {'/api/v1/active': 'it is the current state; for a past moment use /v1/asof?t=ISO, for a range /v1/history?from=&to=',
@@ -1552,6 +1572,7 @@ def api(path, q):
     if path == '/api/v1/internet/whitelist': return wl_api(q, meta)
     if path == '/api/v1/internet/planned': return planned_api(q, meta)
     if path == '/api/v1/corrections': return corrections_api(q, meta)
+    if path == '/api/v1/summary': return summary_api(q, meta)
     if path in ('/api/v1/airports', '/api/v1/airports/history'): return transport_api.airports_api(path, q, meta, set(filt_regions(q)))
     if path == '/api/v1/bridge': return transport_api.bridge_api(q, meta)
     if path in ('/api/v1/internet', '/api/v1/internet/history', '/api/v1/internet/stats'): return net_api(path, q, meta)
@@ -1790,7 +1811,7 @@ def guess(path, q):
 EX = 'RU-KRS'
 ENDPOINTS = ['/api/v1/status', '/api/v1/regions', '/api/v1/active', f'/api/v1/region/{EX}', '/api/v1/locate?lat=51.73&lon=36.19', f'/api/v1/history?region={EX}',
              '/api/v1/history?region=all&days=1', '/api/v1/stats', '/api/v1/changes', '/api/v1/stream', '/api/v1/feed', f'/api/v1/simple?region={EX}',
-             '/api/v1/stats.csv', f'/api/v1/history.csv?region={EX}', '/api/v1/archive', '/api/v1/archive.csv', f'/api/v1/calendar.ics?region={EX}',
+             '/api/v1/summary?lang=en', '/api/v1/summary.txt?lang=en', '/api/v1/stats.csv', f'/api/v1/history.csv?region={EX}', '/api/v1/archive', '/api/v1/archive.csv', f'/api/v1/calendar.ics?region={EX}',
              '/api/v1/internet', '/api/v1/internet/history', '/api/v1/internet/stats', '/api/v1/internet/whitelist', '/api/v1/internet/planned', f'/api/v1/simple?region={EX}&what=internet',
              '/api/v1/connectivity', f'/api/v1/connectivity/history?region={EX}', '/api/v1/connectivity/stats', f'/api/v1/simple?region={EX}&what=connectivity',
              '/api/v1/insights', '/api/v1/anomalies', '/api/v1/quality?days=7', '/api/v1/latency?days=7', '/api/v1/asof?t=2026-12-20T18:00:00Z', '/api/v1/rules', '/api/v1/guidance', '/api/v1/corrections', '/api/v1/airports', '/api/v1/airports?airport=SVO,KZN&lang=en', '/api/v1/airports/history?days=7', '/api/v1/airports.atom', '/api/v1/bridge', '/api/v1/changelog', '/api/v1/changelog.atom', '/api/v1/openapi.json', '/api/v1/openapi.yaml', '/.well-known/api-catalog', '/api/alerts/']
@@ -1832,6 +1853,11 @@ def text_api(path, q):
             body = 'missile' if any('missile' in k for k in ks) else 'uav' if on else 'clear'
         else: body = '1' if on else '0'
         return 200, 'text/plain', (body + '\n').encode(), 30
+    if path == '/api/v1/summary.txt':   # the text alone, for shortcuts, speakers and chat bots
+        r = api(path[:-4], {**q, 'lang': [lang_names(q) or 'ru']})
+        if isinstance(r, tuple): return r[0], 'text/plain', ('ERR ' + r[1].get('error', '') + '\n').encode(), 0
+        w = r.get('data_warning')
+        return 200, 'text/plain', ((w['text' if lang_names(q) == 'en' else 'text_ru'] + ' ' if w else '') + r['text'] + '\n').encode(), 60
     if path == '/api/v1/airports.atom':
         cs = filt_regions(q)
         if q.get('region') and not any(c in S.names for c in cs): return 400, 'text/plain', ('ERR unknown region ' + ','.join(cs) + '\n').encode(), 0
@@ -1960,6 +1986,8 @@ def openapi():
         '/api/v1/changes': {'get': {'summary': 'Region state changes (last 48 h)', 'parameters': [P('since', 'ISO time'), P('limit', '1-500 records (default 500): the newest N, or with since= the oldest N after it; then repeat with since=next_since'), reg], 'responses': ok}},
         '/api/v1/feed': {'get': {'summary': 'Atom feed of declared alerts and all-clears (last 3 days)', 'parameters': [reg, P('lang', 'ru (default) or en')], 'responses': {'200': {'description': 'application/atom+xml'}}}},
         '/api/v1/simple': {'get': {'summary': 'Plain text 1 (alert in any given region) or 0; detail=1 gives clear/uav/missile, or stale when the collector has not updated for 5 minutes', 'parameters': [P('region', 'region codes', True), P('detail', '1 for clear/uav/missile/stale')], 'responses': {'200': {'description': 'text/plain'}}}},
+        '/api/v1/summary': {'get': {'summary': 'What was declared last night (21:00-09:00 Moscow time), on a day or in the last 24 h: one ready text plus counts, the longest alert, the peak and a row per region', 'parameters': [P('period', 'night (default), day or 24h'), P('date', 'YYYY-MM-DD, Moscow time; a night is named by its morning; default the latest finished one'), reg, P('lang', 'ru or en: text in that language only')], 'responses': ok}},
+        '/api/v1/summary.txt': {'get': {'summary': 'The text of /v1/summary alone, plain text', 'parameters': [P('period', 'night (default), day or 24h'), P('date', 'YYYY-MM-DD'), reg, P('lang', 'ru (default) or en')], 'responses': {'200': {'description': 'text/plain'}}}},
         '/api/v1/stats.csv': {'get': {'summary': 'Hours under alert per region, CSV', 'parameters': [P('days', 'look back N days'), P('from', 'ISO'), P('to', 'ISO'), reg], 'responses': {'200': {'description': 'text/csv'}}}},
         '/api/v1/history.csv': {'get': {'summary': 'Alert intervals, CSV; region=all is every region in one file', 'parameters': [P('region', 'region codes, or all for every region', True), P('days', 'look back N days (max 62)'), P('from', 'ISO'), P('to', 'ISO')], 'responses': {'200': {'description': 'text/csv'}}}},
         '/api/v1/archive.csv': {'get': {'summary': 'Every closed alert interval since collection began (2 Nov 2026), all regions, one CSV, rebuilt daily', 'responses': {'200': {'description': 'text/csv'}}}},
@@ -2123,7 +2151,7 @@ def rc_evict():
 
 # 04.12: only parameters some endpoint reads are kept, each at most 5 values of 200 chars; an unknown parameter
 # (a cache-buster like ?_=123, junk) no longer makes a new cache key, so it cannot force a recompute per request.
-QS_KEEP = {'airport', 'all', 'codes', 'fields', 'date', 'days', 'detail', 'full', 'guidance', 'lang', 'region', 'series', 'since', 'watched', 'what', 'from', 'to', 't', 'at', 'find', 'last_event_id', 'limit', 'min', 'recent', 'lat', 'lon', 'lng', 'latitude', 'longitude', 'll'}  # 14.12: min and recent of /v1/anomalies were dropped here since 11.12
+QS_KEEP = {'airport', 'all', 'codes', 'fields', 'date', 'days', 'detail', 'full', 'guidance', 'lang', 'region', 'series', 'since', 'watched', 'what', 'from', 'to', 't', 'at', 'find', 'last_event_id', 'limit', 'min', 'recent', 'period', 'lat', 'lon', 'lng', 'latitude', 'longitude', 'll'}  # 14.12: min and recent of /v1/anomalies were dropped here since 11.12
 
 def clean_q(q):
     # 10.12: days=30` (a backtick copied from Markdown, via a Bing chat answer) gave 400 on /v1/history.csv 17 times on 09.12;
@@ -2427,7 +2455,7 @@ class Handler(BaseHTTPRequestHandler):
             with Handler.slock: Handler.streams -= 1
 
 def poller():
-    last = 0; seen_ver = None
+    last = 0; seen_ver = None; seen_f = None
     while True:
         try:
             S.load_live()
@@ -2440,7 +2468,12 @@ def poller():
             if time.time() - _ANO['t'] >= 60: anomalies_now(max_age=0)
             if ver != seen_ver: seen_ver = ver; warm_cache()
         except Exception as e: print(iso(now()), 'poll error', type(e).__name__, str(e)[:200], flush=True)
-        time.sleep(2)
+        for _ in range(10):   # 29.12: was a flat 2 s sleep, 1.2 s of every push delay (drill.py); now the wait ends when a new state is written
+            time.sleep(0.2)
+            try:
+                m = os.stat(os.path.join(LIVE, 'alerts.json')).st_mtime_ns
+                if m != seen_f: seen_f = m; break
+            except OSError: pass
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True; request_queue_size = 128

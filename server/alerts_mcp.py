@@ -70,6 +70,13 @@ TOOLS = [
                                                       'lon': {'type': 'number', 'minimum': -180, 'maximum': 180, 'description': 'longitude, e.g. 37.6173'},
                                                       'lang': LANG}, 'required': ['lat', 'lon']},
      'annotations': {'readOnlyHint': True, 'openWorldHint': False}},
+    {'name': 'get_alert_summary', 'title': 'What was declared last night (or a day, or 24 h)',
+     'description': 'Alerts declared in Russian regions during the latest finished night (21:00-09:00 Moscow time, named by its morning), a Moscow day, or the last 24 h: one ready text, '
+                    'number of regions, missile regions, peak, and minutes per region. Use it for "what happened overnight". Declared alerts only: no strikes, damage or causes.',
+     'inputSchema': {'type': 'object', 'properties': {'period': {'type': 'string', 'enum': ['night', 'day', '24h'], 'default': 'night'},
+                                                      'date': {'type': 'string', 'description': 'optional: YYYY-MM-DD, Moscow time (not with 24h)'},
+                                                      'region': {'type': 'string', 'description': 'optional: region code or name'}, 'lang': LANG}},
+     'annotations': {'readOnlyHint': True, 'openWorldHint': False}},
     {'name': 'get_airport_restrictions', 'title': 'Closed airports in Russia now',
      'description': 'Airports where Rosaviatsia has restricted arrivals and departures now (closed, or flights by agreement only), since when, the announcement link, '
                     'and how long past closures like it lasted. Give airport (IATA/ICAO, comma-separated) for particular ones: open, unknown (channel unreadable) and no_record '
@@ -180,6 +187,11 @@ def call(name, a, ctx):
             near = '; '.join(f"{x.get('region')} {x.get('name_' + lang) or x.get('name_en')} {x.get('distance_km')} km ({x.get('state')})" for x in e.get('nearest', []))
             raise ToolError(f"no region of this API at {lat}, {lon} (outside Russia's regions covered here, or at sea)" + (f'; nearest: {near}' if near else ''))
         return {k: v for k, v in r.items() if k not in ('docs', 'api_notice', 'insight')}
+    if name == 'get_alert_summary':
+        q = {'lang': [lang], 'period': [str(a.get('period') or 'night')]}
+        if a.get('date'): q['date'] = [str(a['date'])]
+        if a.get('region'): q['region'] = [one_region(a['region'], names)]
+        return {k: v for k, v in get('/api/v1/summary', q).items() if k not in ('docs', 'api_notice')}
     if name == 'get_airport_restrictions':
         d = get('/api/v1/airports', {'lang': [lang], **({'airport': [str(a['airport'])]} if a.get('airport') else {})})
         return {k: v for k, v in d.items() if k != 'docs'}

@@ -27,7 +27,7 @@ def main():
                   f'history?region={region}&days=1': 'json', 'stats?days=1': 'json', 'changes': 'json',
                   'openapi.json': 'json', 'changelog': 'json', f'simple?region={region}': 'text',
                   'feed': 'text', 'stats.csv?days=1': 'text', f'calendar.ics?region={region}': 'text',
-                  'insights': 'json', 'rules': 'json', 'asof?t=2026-11-30T12:00:00Z': 'json'}
+                  'insights': 'json', 'summary?period=24h': 'json', 'summary.txt?period=24h': 'text', 'rules': 'json', 'asof?t=2026-11-30T12:00:00Z': 'json'}
         fails = 0
         for path, kind in checks.items():
             try:

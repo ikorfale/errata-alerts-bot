@@ -3640,6 +3640,335 @@
     }
    }
   },
+  "/api/v1/summary": {
+   "get": {
+    "summary": "What was declared last night (21:00-09:00 Moscow time), on a day or in the last 24 h: one ready text plus counts, the longest alert, the peak and a row per region",
+    "parameters": [
+     {
+      "name": "period",
+      "in": "query",
+      "required": false,
+      "description": "night (default), day or 24h",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "date",
+      "in": "query",
+      "required": false,
+      "description": "YYYY-MM-DD, Moscow time; a night is named by its morning; default the latest finished one",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions); exact region or capital names in Russian or English also work, e.g. Kursk",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "lang",
+      "in": "query",
+      "required": false,
+      "description": "ru or en: text in that language only",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "app",
+      "in": "query",
+      "required": false,
+      "description": "optional name of your app (letters, digits, . _ -, up to 40), for clients whose User-Agent is a library default; ignored for caching. Without it such a client gets a generated nickname, returned in X-Client-Name",
+      "schema": {
+       "type": "string",
+       "maxLength": 40
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JSON",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "updated": {
+           "type": [
+            "string"
+           ]
+          },
+          "docs": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "api_notice": {
+           "type": [
+            "object",
+            "null"
+           ],
+           "properties": {
+            "date": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "text": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "changelog": {
+             "type": [
+              "string",
+              "null"
+             ]
+            }
+           }
+          },
+          "period": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "date": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "from": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "to": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "complete": {
+           "type": [
+            "boolean",
+            "null"
+           ]
+          },
+          "text": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "text_ru": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "count": {
+           "type": [
+            "integer"
+           ]
+          },
+          "missile_regions": {
+           "type": [
+            "integer",
+            "null"
+           ]
+          },
+          "region_hours": {
+           "type": [
+            "number",
+            "null"
+           ]
+          },
+          "peak": {
+           "type": [
+            "null",
+            "object"
+           ],
+           "properties": {
+            "regions": {
+             "type": [
+              "integer",
+              "null"
+             ]
+            },
+            "at": {
+             "type": [
+              "string",
+              "null"
+             ]
+            }
+           }
+          },
+          "data_gap": {
+           "type": [
+            "boolean",
+            "null"
+           ]
+          },
+          "regions": {
+           "type": [
+            "array"
+           ],
+           "items": {
+            "type": "object",
+            "properties": {
+             "region": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "alerts": {
+              "type": [
+               "integer",
+               "null"
+              ]
+             },
+             "minutes": {
+              "type": [
+               "integer",
+               "null"
+              ]
+             },
+             "missile_minutes": {
+              "type": [
+               "integer",
+               "null"
+              ]
+             },
+             "on_at_start": {
+              "type": [
+               "boolean",
+               "null"
+              ]
+             },
+             "first_start": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "on_at_end": {
+              "type": [
+               "boolean",
+               "null"
+              ]
+             },
+             "end_uncertain": {
+              "type": [
+               "boolean",
+               "null"
+              ]
+             },
+             "name": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "last_end": {
+              "type": [
+               "string",
+               "null"
+              ]
+             }
+            }
+           }
+          },
+          "note": {
+           "type": [
+            "string",
+            "null"
+           ]
+          }
+         },
+         "required": [
+          "updated",
+          "count",
+          "regions"
+         ],
+         "description": "Shape inferred from live answers on 2026-12-29; fields may be added, any field not listed in required may be absent or null."
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/summary.txt": {
+   "get": {
+    "summary": "The text of /v1/summary alone, plain text",
+    "parameters": [
+     {
+      "name": "period",
+      "in": "query",
+      "required": false,
+      "description": "night (default), day or 24h",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "date",
+      "in": "query",
+      "required": false,
+      "description": "YYYY-MM-DD",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "region",
+      "in": "query",
+      "required": false,
+      "description": "region codes, comma-separated, e.g. RU-KRS,RU-BEL (list: /api/v1/regions); exact region or capital names in Russian or English also work, e.g. Kursk",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "lang",
+      "in": "query",
+      "required": false,
+      "description": "ru (default) or en",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "app",
+      "in": "query",
+      "required": false,
+      "description": "optional name of your app (letters, digits, . _ -, up to 40), for clients whose User-Agent is a library default; ignored for caching. Without it such a client gets a generated nickname, returned in X-Client-Name",
+      "schema": {
+       "type": "string",
+       "maxLength": 40
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "text/plain"
+     }
+    }
+   }
+  },
   "/api/v1/stats.csv": {
    "get": {
     "summary": "Hours under alert per region, CSV",
