@@ -768,6 +768,8 @@ def parse_codes(q, parts):
         if S is None or c not in S.names:
             n = region_names.lookup(x, S.names) if S is not None else None
             if n: out.append(n); continue
+            nc = region_names.not_covered(x, S.names) if S is not None and ' ' in x.strip() and x.isascii() else None
+            if nc and nc.get('region'): out.append(next(k for k, v in region_names._OUT.items() if v == nc['region'])); continue   # 'Kherson oblast' was cut to KHERSONOBLAS
             if re.search(r'[^\x00-\x7f]', x): c = re.sub(r'[^\w -]', '', x).strip()[:40]
             if c: out.append(c)
             continue
@@ -787,11 +789,24 @@ def suggest_codes(bad, k=3):
     if S is None: return []
     out = []
     for b in bad[:5]:
+        if region_names.not_covered(b, S.names): out.append({'sent': b, 'did_you_mean': []}); continue
         tail = b.split('-')[-1].lower()
         hits = [c for c, n in S.names.items() if tail and any(w.lower().startswith(tail) for w in re.split(r'[\s-]+', (n.get('en') or '') + ' ' + (n.get('ru') or '')))]
         hits += [c for c in difflib.get_close_matches(b, list(S.names), n=k, cutoff=0.6) if c not in hits]
         out.append({'sent': b, 'did_you_mean': [{'code': c, 'name_en': S.names[c].get('en'), 'name_ru': S.names[c].get('ru')} for c in hits[:k]]})
     return out
+
+def outside(codes):
+    """29.12: {'not_covered': [...]} for real regions this API has no data for, {} when there are none."""
+    nc = [n for n in (region_names.not_covered(c, S.names) for c in codes[:20]) if n] if S is not None else []
+    return {'not_covered': nc} if nc else {}
+
+def say_outside(r):
+    """Adds not_covered to an 'unknown region' error, whichever endpoint made it."""
+    if isinstance(r, tuple) and r[0] in (400, 404) and isinstance(r[1], dict) and 'not_covered' not in r[1]:
+        m = re.match(r'unknown region(?: code\(s\))?: (.+)', str(r[1].get('error')))
+        if m: r[1].update(outside(m[1].split(',')))
+    return r
 
 def filt_regions(q):
     want = parse_codes(q, ','.join(q.get('region', [])).split(','))
@@ -808,7 +823,7 @@ def legacy(q):
             if isinstance(out.get(k), dict): out[k] = {r: v for r, v in out[k].items() if r in want}
         if isinstance(out.get('official_regions'), list): out['official_regions'] = [r for r in out['official_regions'] if r in want]
         unknown = [r for r in want if r not in known]
-        if unknown: out['unknown_regions'] = unknown
+        if unknown: out['unknown_regions'] = unknown; out.update(outside(unknown))
     return out
 
 COLD_DAYS = 14
@@ -1563,7 +1578,7 @@ def api(path, q):
         unknown = [c for c in codes if c not in S.names]
         if unknown and len(unknown) == len(codes):
             return 400, {'error': 'unknown region code(s): ' + ','.join(unknown), 'regions': '/api/v1/regions', 'docs': DOCS}
-        if unknown: meta['unknown_regions'] = unknown
+        if unknown: meta['unknown_regions'] = unknown; meta.update(outside(unknown))
     # 20.12 #1166: a time parameter the endpoint does not read must not be answered with "now". Probe that day:
     # /v1/active?at=1990-01-01 gave today's 7 regions; /v1/history?date=2030-01-01 gave the last 7 days. No live client
     # sent such a parameter (access log 29.11-20.12), so refusing breaks nobody.
@@ -1749,7 +1764,7 @@ def api(path, q):
             if 5 <= len(want) < len(S.names):
                 rng = {**rng, 'all_regions': f'/api/v1/history?region=all&from={iso(t0)}&to={iso(t1)}',
                        'all_regions_note': 'every region for the same range in one request (also /api/v1/history.csv)'}
-            if unknown: rng = {**rng, 'unknown_regions': unknown, 'unknown_note': 'not region codes of this API (see /api/v1/regions); left out, not "no alerts"'}
+            if unknown: rng = {**rng, **outside(unknown), 'unknown_regions': unknown, 'unknown_note': 'not region codes of this API (see /api/v1/regions); left out, not "no alerts"'}
             return {**meta, 'from': iso(t0), 'to': iso(t1), **rng, 'precision': 'intervals come from 5-minute snapshots: +-5 min; end_unknown = our snapshots stopped, not an all-clear; end null = still on; ended = all_clear (an all-clear was published) or dropped (left the map with no all-clear: stale or expired, so the true end is unknown), null before 2026-12-01 or when unmatched; decided_by = relay (news-relay channels) or official (the regional official channel rule, in force since official_since, +-15 min); relay_then_official = the switch fell inside the interval; official_kinds = the official rule covers only these kinds, relays decide the rest; rule_changes = the official rule widened or changed inside the interval (at, kinds)',
                     'regions': {r: ints.get(r, []) for r in sorted(want)},
                     'coverage': history_coverage(t0, t1, want)}
@@ -1830,10 +1845,10 @@ ENDPOINTS_NOTE = f'every address here works as written; {EX} is an example regio
 def text_api(path, q):
     """Non-JSON answers: (code, content_type, body bytes, cache seconds) or None."""
     if path == '/api/v1/simple':
-        want = filt_regions(q)
+        want = filt_regions(q); more = lambda b: 'NOT COVERED: ' + region_names.NOT_COVERED + '\n' if outside(b) else ''
         if not want: return 400, 'text/plain', b'ERR give region=CODE\n', 0
         bad = [r for r in want if r not in S.names and r not in (S.live.get('active') or {})]
-        if bad: return 400, 'text/plain', ('ERR unknown region ' + ','.join(bad) + '\n').encode(), 0
+        if bad: return 400, 'text/plain', ('ERR unknown region ' + ','.join(bad) + '\n' + more(bad)).encode(), 0
         if q.get('what', [''])[0] == 'connectivity':
             if not getattr(S, 'conn', None): return 503, 'text/plain', b'ERR connectivity collector not ready\n', 0
             sts = [conn_state(r)['status'] for r in want]
@@ -2129,7 +2144,7 @@ def cached(path, q, warm=False):
         if hit and hit[0] == ver and hit[1] > time.monotonic():
             if not warm: RC_STATS['hit'] += 1
             return hit[2]
-    r = api(path, q)
+    r = say_outside(api(path, q))
     code, obj = r if isinstance(r, tuple) else (200, r)
     body = json.dumps(obj, ensure_ascii=False, separators=(',', ':')).encode()
     out = (code, body, '"' + hashlib.sha1(body).hexdigest()[:16] + '"', ttl)
@@ -2372,7 +2387,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/v1/feed':
                 cs = filt_regions(q)   # 24.12: a mistyped region gave a valid feed that stayed empty for ever
                 if q.get('region') and cs and not any(c in S.names for c in cs):
-                    return self.send(400, {'error': 'unknown region code(s): ' + ','.join(cs), 'regions': '/api/v1/regions', 'docs': DOCS})
+                    return self.send(*say_outside((400, {'error': 'unknown region code(s): ' + ','.join(cs), 'regions': '/api/v1/regions', 'docs': DOCS})))
                 body = memo('f', path, q, lambda: feed(q), 60); tag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
                 lm = last_modified(self.path, tag)
                 if tag in [x.strip().removeprefix('W/') for x in (self.headers.get('If-None-Match') or '').split(',')] or not_modified_since(self.headers, lm):
@@ -2500,7 +2515,26 @@ class Server(ThreadingHTTPServer):
         else:
             super().__init__(addr, handler)
 
+def own_state():
+    """29.12: a second copy started for a test shared the live change log and wrote change 2588 into it twice. Only the holder of
+    this lock writes the logs; any other copy works on a private snapshot of them. True = this process is the writer."""
+    global CH_F, CH_ARCH, SEEN_F, PROV_LOG, REPORT_LOG, STATE_LOCK
+    import fcntl, shutil, tempfile
+    try:
+        os.makedirs(os.path.dirname(CH_F) or '.', exist_ok=True); STATE_LOCK = open(CH_F + '.lock', 'a')
+        fcntl.flock(STATE_LOCK, fcntl.LOCK_EX | fcntl.LOCK_NB); return True
+    except BlockingIOError: pass
+    except OSError as e: print(iso(now()), 'no state lock:', e, flush=True); return True   # never keep the real server from starting
+    d = tempfile.mkdtemp(prefix='alerts-api-copy-')
+    def mine(f):
+        for x in ('', '.since', '.complete_from'):
+            if os.path.exists(f + x): shutil.copy(f + x, os.path.join(d, os.path.basename(f) + x))
+        return os.path.join(d, os.path.basename(f))
+    CH_F, CH_ARCH, SEEN_F, PROV_LOG, REPORT_LOG = map(mine, (CH_F, CH_ARCH, SEEN_F, PROV_LOG, REPORT_LOG))
+    print(iso(now()), 'another copy is running: state goes to', d, flush=True); return False
+
 if __name__ == '__main__':
+    WRITER = own_state()
     S = Store(); load_net(); load_conn()
     U = None
     if '--check' in sys.argv:
@@ -2508,14 +2542,16 @@ if __name__ == '__main__':
             r = api(p, {}); print(p, 'ok' if not isinstance(r, tuple) else r, len(json.dumps(r)))
         print(json.dumps(api('/api/v1/history', {'region': ['RU-KRS'], 'days': ['1']}), ensure_ascii=False)[:600])
         sys.exit(0)
-    try: U = api_uniq.Uniq()
+    try: U = api_uniq.Uniq() if WRITER else None
     except Exception as e: print(iso(now()), 'uniq off', type(e).__name__, str(e)[:120], flush=True)
     import signal
     def _stop(*a):
         try:
-            if U:
-                with U.lock: U._flush()
-        finally: os._exit(0)
+            if U and U.lock.acquire(timeout=2): U._flush()   # 29.12: a copy did not stop on SIGTERM; never wait here for ever
+        finally:
+            if not WRITER:
+                import shutil; shutil.rmtree(os.path.dirname(CH_F), ignore_errors=True)   # the private copy made by own_state()
+            os._exit(0)
     signal.signal(signal.SIGTERM, _stop)
     threading.Thread(target=poller, daemon=True).start()
     print(iso(now()), 'listening 127.0.0.1:%d' % PORT, flush=True)

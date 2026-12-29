@@ -5,6 +5,7 @@ with the staleness rule spelled out: stale or missing data means UNKNOWN, never 
 Wire-up: alerts_api.py calls handle(body_bytes, ctx) on POST /api/v1/mcp; ctx gives api(path, q) and names (S.names).
 No sessions, no server->client requests, no SSE: GET answers 405 as the spec allows."""
 import json, re, difflib, os, time
+import region_names
 
 # 14.12 (#1060): method log for the weekly MCP-clients count. No IP, no arguments: date, method, client name
 # (initialize) or tool name (tools/call). Never allowed to break a request.
@@ -125,6 +126,8 @@ def find(query, names, k=5, cutoff=0.6):
     return hits[:k]
 
 def one_region(arg, names):
+    nc = region_names.not_covered(arg, names)
+    if nc: raise ToolError(f'{arg!r} is outside this service. ' + nc['note'])
     hits = find(arg, names, cutoff=SURE)
     if len(hits) == 1: return hits[0]
     if not hits:
@@ -169,6 +172,8 @@ def call(name, a, ctx):
         d = get('/api/v1/stats', {'days': [str(days)]})
         return {'from': d.get('from'), 'to': d.get('to'), 'note': d.get('note'), 'regions': d.get('regions', [])[:top], **{k: d[k] for k in ('data_warning',) if k in d}}
     if name == 'find_region':
+        nc = region_names.not_covered(a.get('query'), names)
+        if nc: return {'matches': [], 'not_covered': nc}
         hits = find(a.get('query'), names, 8)
         return {'matches': [{'code': r, 'iso_3166_2': {'RU-MOS': 'RU-MOW', 'RU-MOW': 'RU-MOS'}.get(r, r),
                              'name_en': names[r].get('en'), 'name_ru': names[r].get('ru')} for r in hits]}

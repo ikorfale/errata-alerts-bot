@@ -78,6 +78,7 @@ def route(text, names):
     region = None
     for cand in ([' '.join(words)] if words else []) + [' '.join(words[i:i + 2]) for i in range(len(words) - 1)] + words:
         if len(cand) < 3: continue
+        if M.region_names.not_covered(cand, names): region = cand; break   # 29.12: 'alert in Donetsk region?' got the list of other regions
         hits = M.find(cand, names, cutoff=M.SURE)   # 26.12: 'active alerts' answered 'Tver: no alert'
         if len(hits) == 1: region = hits[0]; break
     if not region and re.search(r'\bwhere\b|\bactive\b|\blist\b|all regions|right now|где|какие регион|список|активн', tl):

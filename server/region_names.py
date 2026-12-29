@@ -68,3 +68,25 @@ def lookup(x, names):
         hit = full.get(s) or short.get(s)
         # "московская область" must not fall through to the city, nor "Moscow Oblast": both are full names above
     return next(iter(hit)) if hit and len(hit) == 1 else None
+
+# 29.12: UA-14, DNR and RU-LUG were answered "did you mean Crimea / Vologda / Udmurtia": a client that follows the hint shows another
+# region's calm. Regions this API has no data for get no guess, only the plain fact. Codes: ISO 3166-2:UA plus the ones apps really sent.
+_OUT = {'UA-14': 'Donetsk', 'UA-09': 'Luhansk', 'UA-23': 'Zaporizhzhia', 'UA-65': 'Kherson'}
+_OUT_AS = {'DNR': 'UA-14', 'DPR': 'UA-14', 'DON': 'UA-14', 'LNR': 'UA-09', 'LPR': 'UA-09', 'LUG': 'UA-09', 'ZAP': 'UA-23', 'KHE': 'UA-65'}
+_OUT_NAME = (('UA-14', ('донецкая', 'донецкая народная', 'днр', 'donetsk')), ('UA-09', ('луганская', 'луганская народная', 'лнр', 'luhansk', 'lugansk')),
+             ('UA-23', ('запорожская', 'zaporizhzhia', 'zaporozhye')), ('UA-65', ('херсонская', 'kherson')))
+_KIND = {'область', 'обл', 'республика', 'region', 'oblast', 'republic', 'peoples', "people's"}
+NOT_COVERED = 'This API has no data for this region. That is not "no alert": it says nothing about danger there.'
+def not_covered(x, names):
+    """{'sent', 'region'?, 'note'} when x is a real place outside this API's regions, else None (a typo of a known code is not one)."""
+    raw = str(x or '').strip(); c = re.sub(r'[^A-Z0-9-]', '', raw.upper())
+    if c and c in names: return None
+    parts = c.split('-'); hit = None
+    if parts[0] == 'UA' and len(parts) > 1: hit = '-'.join(parts[:2]); hit = _OUT_AS.get(parts[1], hit)
+    elif parts[-1] in _OUT_AS and (len(parts) == 1 or parts[0] in ('RU', 'RUS') and len(parts) == 2): hit = _OUT_AS[parts[-1]]
+    elif re.fullmatch(r'(BY|KZ|GE|MD|LV|LT|EE|FI|PL)-[A-Z0-9]{1,3}', c): hit = c
+    else:
+        w = ' '.join(t for t in re.split(r'[\s\-.,()_]+', raw.lower()) if t and t not in _KIND)
+        hit = next((k for k, ns in _OUT_NAME if w in ns), None)
+    if not hit or hit in names: return None
+    return {'sent': raw[:40], **({'region': _OUT[hit]} if hit in _OUT else {}), 'note': NOT_COVERED}
