@@ -35,4 +35,29 @@ X.C['iv'].pop('OVB', None); assert X.airport('OVB', 'en')['state'] == 'no_record
 X.C['j'] = {'health': {s: {'ok_at': z(n - dt.timedelta(minutes=11))} for s in (T.AIR, T.BRIDGE)}}
 r = X.airports_api('/api/v1/airports', {'all': ['1'], 'lang': ['ru']}, {}, set()); assert {a['state'] for a in r['airports']} == {'unknown'} and 'неизвестно' in X.line('airports', 'ru') and X.bridge_api({}, {})['state'] == 'unknown'
 for t in (X.NOTE['ru'], X.NOTE['en'], X.BNOTE['ru'], X.BNOTE['en']): assert not any(w in t.lower() for w in ('дрон', 'бпла', 'drone', 'uav', 'атак', 'attack'))
+# 30.12: second source (MAX), lines added to old posts, a lift nobody saw
+C1 = 'Аэропорт КАЗАНЬ ВВЕДЕНЫ временные ограничения на прием и выпуск воздушных судов.'; O1 = 'Аэропорт КАЗАНЬ СНЯТЫ временные ограничения на прием и выпуск воздушных судов.'
+g = '{id:117,link:"https://max.ru/favt_info/Aa",createdAt:"2026-12-01T01:00:00.5Z",updatedAt:"2026-12-01T01:00:00.6Z",text:"Аэропорт КАЗАНЬ\\nВВЕДЕНЫ временные ограничения на прием и выпуск"}'
+m = T.max_posts(g); assert len(m) == 1 and m[0]['url'].endswith('/Aa') and T.row(T.MAX, m[0])['ids'] == ['KZN'], m
+assert T.max_posts('<html>shell</html>') == []
+tp = lambda i, hm, x: {'id': i, 'ts': f'2026-12-01T{hm}:00Z', 'text': x}
+mp = lambda i, hm, x, e=None: {**tp(i, hm, x), 'url': f'm{i}', 'edited': f'2026-12-01T{e or hm}:00Z'}
+def run(*steps):
+    have = []
+    for ch, ps in steps: have = sorted(have + T.air_rows(ch, ps, have), key=lambda r: (r['ts'], r['id']))
+    return have, [(x['state'], x['start'][11:16], x['end'] and x['end'][11:16]) for x in T.intervals(have)[0].get('KZN', [])]
+h, v = run((T.MAX, [mp(1, '01:00', C1)]), (T.AIR, [tp(5, '01:02', C1)]), (T.MAX, [mp(2, '03:00', O1)]), (T.AIR, [tp(6, '03:02', O1)])); assert v == [('closed', '01:00', '03:00')] and [r.get('dup_of') for r in h] == [None, 1, None, 2], (h, v)
+h, v = run((T.AIR, [tp(5, '01:02', C1)]), (T.MAX, [mp(1, '01:00', C1)])); assert v == [('closed', '01:02', None)], 'the slower source must not move the start: the bot would send the closure twice'
+h, v = run((T.MAX, [mp(1, '01:00', C1), mp(2, '01:05', O1), mp(3, '01:08', C1)]), (T.AIR, [tp(5, '01:02', C1), tp(6, '01:09', O1), tp(7, '01:10', C1)])); assert v == [('closed', '01:00', '01:05'), ('closed', '01:08', None)], 'a late copy of a lift must not reopen'
+h, v = run((T.AIR, [tp(5, '01:02', C1)]), (T.MAX, [mp(2, '03:00', O1)])); assert v == [('closed', '01:02', '03:00')], 'a lift only MAX has must end the closure'
+h, v = run((T.MAX, [mp(1, '01:00', C1)]), (T.MAX, [mp(1, '01:00', C1 + ' UPD: аэропорт открыт на прием и выпуск', '02:00')]), (T.MAX, [mp(1, '01:00', C1 + ' UPD: аэропорт открыт на прием и выпуск', '02:00')])); assert v == [('closed', '01:00', '02:00')] and len(h) == 2, h
+h, v = run((T.AIR, [tp(5, '01:02', C1)]), (T.AIR, [tp(5, '01:02', C1 + ' UPD. Ограничения сняты')]), (T.AIR, [tp(5, '01:02', C1 + ' UPD. Ограничения сняты')])); assert len(h) == 2 and v[0][2] is not None, h
+two = 'Аэропорты — КАЗАНЬ — НИЖНЕКАМСК (Бегишево) ВВЕДЕНЫ временные ограничения на прием и выпуск воздушных судов.'
+assert T.upd_open(two + ' UPD. Казань открыта на прием') == ['KZN'] and T.upd_open(two + ' UPD. Ограничения сняты') == ['KZN', 'NBC'] and T.upd_open(two + ' UPD. Ограничения продлены') == [] and T.upd_open(two) == []
+h, v = run((T.MAX, [mp(1, '01:00', two.replace('КАЗАНЬ — ', ''))]), (T.MAX, [mp(1, '01:00', two, '01:04')])); assert v == [('closed', '01:04', None)], 'an airport added to the list later'
+Q = lambda i, d, h, st: {**R(i, h, st, ['KZN']), 'ts': f'2026-12-{d:02d}T{h:02d}:00:00Z'}
+w = T.intervals([Q(1, 1, 1, 'closed'), Q(2, 2, 23, 'closed'), Q(3, 3, 3, 'open')])[0]['KZN']; assert len(w) == 2 and w[0]['end_unknown'] and T.closed_minutes(w) == [240.0], w
+w = T.intervals([Q(1, 1, 1, 'closed'), Q(2, 1, 11, 'closed'), Q(3, 1, 13, 'open')])[0]['KZN']; assert len(w) == 1 and T.closed_minutes(w) == [720.0], w
+X.C['j'] = {'health': {T.AIR: {'ok_at': z(n - dt.timedelta(hours=1))}, T.MAX: {'ok_at': z(n)}}}; assert X.airports_api('/api/v1/airports', {}, {}, set())['counts']['unknown'] == 0, 'one readable channel is enough'
+assert P('🔻Аэропорт ГЕЛЕНДЖИК 🚫 ВВЕДЕНЫ дополнительные временные ограничения* на прием и выпуск воздушных судов.')['state'] == 'closed'   # MAX wording
 print('ok transport')

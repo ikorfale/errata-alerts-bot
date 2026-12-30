@@ -6,13 +6,13 @@ import transport as T
 UTC = dt.timezone.utc; STALE_S = 600; LOCK = threading.Lock()
 C = {'m': None, 'iv': {}, 'hours': {}, 'bridge': [], 'queue': None, 'from': None, 'd': {}, 'pool': [], 'j': {}, 'jm': None}
 PAGE = 'https://pulse.errata.page/{L}/alerts/airports/'; BPAGE = 'https://pulse.errata.page/{L}/alerts/crimean-bridge/'
-CAV_LONG_H = 24
-NOTE = {'en': 'Restrictions on arrivals and departures as announced by Rosaviatsia (t.me/favt_info). closed = "restrictions introduced"; by_agreement = flights are accepted '
-              'and sent only by agreement with the authorities; open = the last announcement lifted the restrictions; unknown = the channel cannot be read now; no_record = it has announced nothing for this airport since records_from. '
-              'Only airports it has named since records_from are listed: an airport that is missing here is not known to be open. Not a flight status: check the airport board. No cause is given or implied.',
-        'ru': 'Ограничения на приём и выпуск самолётов по сообщениям Росавиации (t.me/favt_info). closed — «введены ограничения»; by_agreement — рейсы принимают и отправляют только по согласованию; '
-              'open — последним сообщением ограничения сняты; unknown — канал сейчас не читается; no_record — с даты records_from об этом аэропорте сообщений не было. В списке только аэропорты, которые она называла с даты records_from: если аэропорта нет, это не значит, что он открыт. '
-              'Это не статус рейса: смотрите табло аэропорта. Причина не указывается и не подразумевается.'}
+CAV_LONG_H = 12   # 30.12: was 24
+NOTE = {'en': 'Restrictions on arrivals and departures as announced by Rosaviatsia (t.me/favt_info, max.ru/favt_info). closed = "restrictions introduced"; by_agreement = flights are accepted '
+              'and sent only by agreement with the authorities; open = the last announcement lifted the restrictions; unknown = neither channel can be read now; no_record = it has announced nothing for this airport since records_from. '
+              'Only airports it has named since records_from are listed: an airport that is missing here is not known to be open. Not a flight status: check the airport board. In the history, end_unknown means no lift was ever posted: end is then the start of the next closure. No cause is given or implied.',
+        'ru': 'Ограничения на приём и выпуск самолётов по сообщениям Росавиации (t.me/favt_info, max.ru/favt_info). closed — «введены ограничения»; by_agreement — рейсы принимают и отправляют только по согласованию; '
+              'open — последним сообщением ограничения сняты; unknown — ни один из двух каналов сейчас не читается; no_record — с даты records_from об этом аэропорте сообщений не было. В списке только аэропорты, которые она называла с даты records_from: если аэропорта нет, это не значит, что он открыт. '
+              'Это не статус рейса: смотрите табло аэропорта. В истории end_unknown означает, что снятие не было опубликовано: end там — начало следующего ограничения. Причина не указывается и не подразумевается.'}
 BNOTE = {'en': 'Road traffic on the Crimean Bridge as announced by its official information channel (t.me/most_official): closures, reopenings and the hourly count of vehicles waiting for manual inspection on each side. '
                'unknown = the channel cannot be read now, or it has announced nothing since records_from. No cause is given or implied.',
          'ru': 'Движение автотранспорта по Крымскому мосту по сообщениям его официального канала (t.me/most_official): перекрытия, возобновления и раз в час число машин в очереди на ручной досмотр с каждой стороны. '
@@ -28,7 +28,7 @@ def load():
             m = os.path.getmtime(T.POSTS)
             if m != C['m']:
                 ps = T.load_posts(); iv, hours = T.intervals(ps); br, q = T.bridge_intervals(ps)
-                d = {a: [T.minutes(x) for x in v if x['end'] and x['state'] == 'closed'] for a, v in iv.items()}
+                d = {a: T.closed_minutes(v) for a, v in iv.items()}
                 C.update(m=m, iv=iv, hours=hours, bridge=br, queue=q, d=d, pool=[x for v in d.values() for x in v],
                          first={s: min((p['ts'] for p in ps if p['src'] == s), default=None) for s in (T.AIR, T.BRIDGE)},
                          bopen=next((p['ts'] for p in reversed(ps) if p['src'] == T.BRIDGE and p.get('state')), None))
@@ -39,6 +39,10 @@ def fresh(src):
     h = (C['j'].get('health') or {}).get(src) or {}
     return bool(h.get('ok_at')) and (now() - T.pt(h['ok_at'])).total_seconds() < STALE_S, h
 
+def fresh_air():
+    """Rosaviatsia posts in two places: its state is unknown only when neither can be read."""
+    A = [fresh(s) for s in T.AIRS]; return any(o for o, _ in A), {k: max((h.get(k) or '' for _, h in A), default='') or None for k in ('ok_at', 'newest_post_at')}
+
 def hm(m, ru):
     m = int(round(m / 5) * 5) if m >= 20 else max(5, int(m)); h, r = divmod(m, 60)
     return (f'{h} ч ' if h else '') + (f'{r} мин' if r or not h else '') if ru else (f'{h} h ' if h else '') + (f'{r} min' if r or not h else '')
@@ -46,7 +50,7 @@ def at(ts, ru):
     t = T.pt(ts); return (t + dt.timedelta(hours=3)).strftime('%d.%m %H:%M МСК') if ru else t.strftime('%d %b %H:%M UTC')
 
 def airport(a, L=None):
-    v = C['iv'].get(a, []); last = v[-1] if v else None; ok, h = fresh(T.AIR); t = now(); i = T.AIRPORTS[a]
+    v = C['iv'].get(a, []); last = v[-1] if v else None; ok, h = fresh_air(); t = now(); i = T.AIRPORTS[a]
     if not last:   # never restricted in our records: that is not the same as open
         r = {**i, 'state': 'no_record', 'since': None, 'source_url': None}; d0 = at(C['first'][T.AIR], L == 'ru')[:-10 if L == 'ru' else -10]
         if L: r['name'] = i['name_' + L]; r['text'] = f"{r['name']}: с {d0} Росавиация не сообщала здесь об ограничениях. Это не значит, что аэропорт открыт." if L == 'ru' else f"{r['name']}: Rosaviatsia has announced no restrictions here since {d0}. That does not mean the airport is open."
@@ -72,7 +76,7 @@ def airport(a, L=None):
         else: x = f'{n}: ограничения сняты {at(s, ru)}.' if ru else f'{n}: restrictions lifted {at(s, ru)}.'
         if a in C['hours'] and ok:
             w = C['hours'][a]; x += f" Аэропорт работает только с {w['from']} до {w['to']} (МСК)." if ru else f" The airport takes scheduled flights only from {w['from']} to {w['to']} (UTC+3)."
-        if r.get('old_announcement'): x += ' Сообщению больше суток, проверьте табло.' if ru else ' The announcement is over a day old, check the airport board.'
+        if r.get('old_announcement'): x += ' Сообщению больше 12 часов, снятие могло пройти мимо канала: проверьте табло.' if ru else ' The announcement is over 12 hours old and a lift may have gone unposted: check the airport board.'
         r['text'] = x
     return r
 
@@ -89,7 +93,7 @@ def rng(q, dflt):
     return min(120.0, max(0.1, d)) if d == d else None
 
 def airports_api(path, q, meta, regions):
-    load(); L = q.get('lang', [''])[0]; L = L if L in ('ru', 'en') else None; ok, h = fresh(T.AIR)
+    load(); L = q.get('lang', [''])[0]; L = L if L in ('ru', 'en') else None; ok, h = fresh_air()
     if not C['m']: return 503, {'error': 'airport collector has not written yet'}
     ids, bad = pick(q)
     if bad and not ids: return 400, {'error': 'unknown airport: ' + ','.join(bad), 'hint': 'IATA or ICAO code; the list: /v1/airports?all=1'}
@@ -105,7 +109,7 @@ def airports_api(path, q, meta, regions):
             if not v and not ids: continue
             dd = sorted(C['d'].get(a, []))
             out.append({**T.AIRPORTS[a], 'closures': sum(x['state'] == 'closed' for x in v), 'median_minutes_all_records': round(dd[len(dd) // 2]) if len(dd) >= 5 else None, 'closures_all_records': len(dd),
-                        'intervals': [{'state': x['state'], 'start': x['start'], 'end': x['end'], 'minutes': round(T.minutes(x)) if x['end'] else None, 'source_url': x['url'], 'end_source_url': x.get('end_url')} for x in v]})
+                        'intervals': [{'state': x['state'], 'start': x['start'], 'end': x['end'], 'minutes': round(T.minutes(x)) if x['end'] and not x.get('end_unknown') else None, **({'end_unknown': True} if x.get('end_unknown') else {}), 'source_url': x['url'], 'end_source_url': x.get('end_url')} for x in v]})
         out.sort(key=lambda r: (-r['closures'], r['id'])); return {**base, 'from': t0, 'to': iso(now()), 'airports': out}
     rows = [airport(a, L) for a in sel]; rows.sort(key=lambda r: (ORDER[r['state']], -(T.pt(r['since']).timestamp() if r['since'] else 0)))
     cnt = {s: sum(r['state'] == s for r in rows) for s in ('closed', 'by_agreement', 'open', 'unknown')}
