@@ -2479,19 +2479,33 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             with Handler.slock: Handler.streams -= 1
 
-def poller():
-    last = 0; seen_ver = None; seen_f = None
+def warmer():
+    """Everything slow that is computed ahead of requests. 30.12: this ran in the same loop as load_live(), so a new alert waited for
+    the statistics to finish (live: a quarter of the pushes over 2 s; a rehearsal on a loaded machine: median 23 s, short states lost)."""
+    last = 0; seen_ver = None; seen_live = None
     while True:
         try:
-            S.load_live()
-            if time.time() - last >= 30: last = time.time(); S.load_snaps(); S.load_names(); S.load_known_bad(); load_net(); load_conn()
+            if time.time() - last >= 30: last = time.time(); S.load_snaps(); load_net(); load_conn()
             ver = (S.live_m, tuple(sorted(S.snap_m.items())), S.seq, getattr(S, 'kb_m', None), getattr(S, 'net_m', None), getattr(S, 'conn_m', None))
+            if ver != seen_ver: seen_ver = ver; seen_live = S.live_m; warm_cache()
             for d in (1, 7, 28): S.windows(d, fresh=True)   # 11.12: fill the minute's shared windows here, so no request pays for them
             insights_now(refresh_age=480)   # 11.12: rebuilt here before any request finds it older than 10 min
             uptime_history(max_age=240)   # 11.12 21:58: the 330 s slow-probe cadence = this 5-min reread of api_probe.jsonl inline
             endings_7d(max_age=480)   # 11.12 21:55: same for /v1/status endings_7d (~200 ms inline, hit 20 outside calls a day)
             if time.time() - _ANO['t'] >= 60: anomalies_now(max_age=0)
-            if ver != seen_ver: seen_ver = ver; warm_cache()
+        except Exception as e: print(iso(now()), 'warm error', type(e).__name__, str(e)[:200], flush=True)
+        for _ in range(10):
+            time.sleep(0.2)
+            if S.live_m != seen_live: break
+
+def poller():
+    """Live state only: nothing here may take long. The only thread that writes the change log (load_live, load_known_bad)."""
+    last = 0; seen_f = None
+    threading.Thread(target=warmer, daemon=True).start()
+    while True:
+        try:
+            S.load_live()
+            if time.time() - last >= 30: last = time.time(); S.load_names(); S.load_known_bad()
         except Exception as e: print(iso(now()), 'poll error', type(e).__name__, str(e)[:200], flush=True)
         for _ in range(10):   # 29.12: was a flat 2 s sleep, 1.2 s of every push delay (drill.py); now the wait ends when a new state is written
             time.sleep(0.2)
