@@ -64,6 +64,7 @@ import alerts_locate     # 16.12: /v1/locate, point -> region
 import api_uniq          # 06.12: distinct anonymous clients per day (keyed hash of CF-Connecting-IP, never the address)
 import transport_api      # 29.12: airports (Rosaviatsia) and the Crimean Bridge road, official channels
 import alerts_summary    # 29.12: /v1/summary, last night in one text
+import alert_kinds
 import region_names       # 26.12: a region given in words (Москва, Belgorod) -> code
 
 LIVE = os.environ.get('ALERTS_DATA_DIR', './data')
@@ -869,7 +870,7 @@ def log_provisional(r, since, why):
 def region_state(r, j):
     a = (j.get('active') or {}).get(r)
     st = {'region': r, 'state': Store.kind(a)}
-    if a: st.update({k: a[k] for k in ('since', 'last', 'stale', 'source', 'source_url', 'by', 'mchs_note', 'neighbour_clear', 'aviation', 'air_raid') if k in a})
+    if a: st.update({k: a[k] for k in ('since', 'last', 'stale', 'source', 'source_url', 'by', 'mchs_note', 'neighbour_clear', 'aviation', 'air_raid', 'kinds_since') if k in a})
     if a:
         why = provisional(r, j)
         if why:
@@ -983,6 +984,8 @@ def lang_names(q):
     L = q.get('lang', [''])[0]
     return L if L in ('ru', 'en') else None
 
+KIND_WORD = {'missile': ('ракетная опасность', 'missile danger'), 'uav': ('опасность БПЛА', 'UAV danger'),
+             'aviation': ('авиационная опасность', 'aviation danger'), 'air_raid': ('воздушная тревога', 'air raid alert')}
 def alert_text(st, L, warn=None):
     """27.12: one sentence about a region's state, to show, send or read aloud as is; only with lang=. Outside pages on this API
     showed a stale alert as a sure one (lab/downstream), so the doubts are in the sentence itself. It never says "safe"."""
@@ -1001,9 +1004,12 @@ def alert_text(st, L, warn=None):
         c = st.get('cleared_at'); cb = st.get('all_clear_from'); nb = (S.names.get(cb) or {}).get('ru' if ru else 'en') or cb
         return (f"{name}: тревога сейчас не объявлена." + (f" Последняя закончилась в {at(c)}." if c else '') + (f" Отбой объявил соседний регион ({nb}), отдельного отбоя здесь не было." if cb else '') if ru else
                 f"{name}: no alert is declared now." + (f" The last one ended at {at(c)}." if c else '') + (f" The all-clear was given by the neighbouring region ({nb}); none was posted for this one." if cb else ''))
-    out = f"{name}: " + ({'uav': 'опасность БПЛА', 'missile': 'ракетная опасность'}.get(k, 'ракетная опасность и опасность БПЛА') if ru else
-                         {'uav': 'UAV danger', 'missile': 'missile danger'}.get(k, 'missile and UAV danger'))
-    if st.get('since'): out += (' с ' if ru else ' since ') + at(st['since'])
+    # 31.12: each danger with its own start, and aviation danger by its own name (Oryol: 'UAV danger since 11:03', declared at 21:06)
+    ks = alert_kinds.named({'uav': 'uav' in k, 'missile': 'missile' in k, 'since': st.get('since'), 'kinds_since': st.get('kinds_since')})
+    word = lambda x: KIND_WORD[x][0 if ru else 1]; frm = ' с ' if ru else ' since '
+    if alert_kinds.one_start({'uav': 'uav' in k, 'missile': 'missile' in k, 'since': st.get('since'), 'kinds_since': st.get('kinds_since')}):
+        out = f"{name}: " + (' и ' if ru else ' and ').join(word(x) for x, _ in ks) + (frm + at(ks[0][1]) if ks[0][1] else '')
+    else: out = f"{name}: " + ', '.join(word(x) + (frm + at(t) if t else '') for x, t in ks)
     out += '.'
     if st.get('provisional'): out += ' Сообщение предварительное: только пересказ в новостных каналах, возможна ошибка.' if ru else ' Provisional: seen only in news relays, it may be an error.'
     elif st.get('source') != 'official': out += ' По новостным каналам, не из официального источника.' if ru else ' From news relays, not from an official channel.'
@@ -1025,8 +1031,8 @@ def page_line(q):
     elif warn: out = 'Где сейчас объявлена тревога, неизвестно: данные не обновляются.' if ru else 'Where alerts are declared is unknown now: the data stopped updating.'
     else:
         act = j.get('active') or {}
-        word = lambda c: {'uav': 'БПЛА', 'missile': 'ракеты'}.get(Store.kind(act[c]), 'БПЛА и ракеты') if ru else {'uav': 'UAV', 'missile': 'missile'}.get(Store.kind(act[c]), 'UAV and missile')
-        rows = sorted(((S.names.get(c) or {}).get(L) or c) + ' (' + word(c) + ((', давно без подтверждения' if ru else ', not confirmed for hours') if act[c].get('stale') else '') + ')' for c in act)
+        SHORT = {'missile': ('ракеты', 'missile'), 'uav': ('БПЛА', 'UAV'), 'aviation': ('авиационная опасность', 'aviation danger'), 'air_raid': ('воздушная тревога', 'air raid alert')}
+        rows = sorted(((S.names.get(c) or {}).get(L) or c) + ' (' + (' и ' if ru else ' and ').join(SHORT[x][0 if ru else 1] for x in alert_kinds.names(act[c])) + ((', давно без подтверждения' if ru else ', not confirmed for hours') if act[c].get('stale') else '') + ')' for c in act)
         out = (('Сейчас тревога объявлена в регионах: ' if ru else 'Alerts are declared now in: ') + ', '.join(rows) + '.') if rows else ('Сейчас ни в одном регионе тревога не объявлена.' if ru else 'No region has a declared alert now.')
     return html.escape(out + (f' Данные на {as_of}.' if ru else f' Data as of {as_of}.'))
 
@@ -2355,6 +2361,11 @@ class Handler(BaseHTTPRequestHandler):
         self.legacy = path == '/api/alerts'; self.canon = None
         if path == '/api/v1/_pageline':   # before count(): our own pages, not an API client
             b = page_line(parse_qs(u.query[:512])); return self.send_text(200 if b else 503, 'text/html', (b or '').encode(), 0)
+        if path == '/api/v1/_pagename':   # 30.12: a guessed region page (/ru/alerts/tatarstan/); the answer goes to a person, not a client
+            to = region_names.page_for(parse_qs(u.query[:512]).get('p', [''])[0], S.names, norm_code)
+            if not to: return self.send_text(404, 'text/plain', b'', 0)
+            self.send_response(301); self.send_header('Location', 'https://pulse.errata.page' + to); self.send_header('Cache-Control', 'public, max-age=3600')
+            self.send_header('Content-Length', '0'); self.end_headers(); return
         self.count()
         try:
             g = guess(path, q)

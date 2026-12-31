@@ -8,7 +8,7 @@ Exact matches only, never prefixes or typos: a wrong region is worse than an err
 import re
 
 GENERIC = {'область', 'обл', 'край', 'республика', 'респ', 'автономный', 'автономная', 'округ', 'ао', 'oblast', 'krai', 'kray',
-           'republic', 'of', 'the', 'region', 'autonomous', 'okrug'}
+           'republic', 'of', 'the', 'region', 'autonomous', 'okrug', 'respublika'}
 # Names that the generic-word rule cannot derive. The left side is compared after norm().
 ALIAS = {
     'RU-MOS': 'moscow city|город москва|г москва|мск',
@@ -33,7 +33,7 @@ ALIAS = {
     'RU-TAM': 'тамбов', 'RU-TVE': 'тверь', 'RU-TOM': 'томск', 'RU-TUL': 'тула', 'RU-TYU': 'тюмень', 'RU-ULY': 'ульяновск', 'RU-CHE': 'челябинск',
     'RU-YAR': 'ярославль', 'RU-YEV': 'еврейская|еао|биробиджан|birobidzhan|jewish autonomous oblast', 'RU-NEN': 'нао|нарьян мар',
     'RU-KHM': 'хмао|хмао югра|югра|ханты мансийск|khmao', 'RU-YAN': 'янао|ямал|салехард|yamal', 'RU-CHU': 'чукотка|анадырь|chukotka'}
-TWO = {'алтай', 'altai', 'altay'}      # a republic and a krai
+TWO = {'алтай', 'altai', 'altay', 'altaj'}      # a republic and a krai
 
 def unmojibake(x):
     """Raw UTF-8 in a URL (curl .../region/Москва) reaches http.server as Latin-1 characters."""
@@ -42,6 +42,23 @@ def unmojibake(x):
 
 def norm(x):
     return ' '.join(re.sub(r'[^0-9a-zа-я]+', ' ', unmojibake(str(x)).lower().replace('ё', 'е')).split())
+
+# 30.12: people and AI assistants guess page addresses and region names in Latin letters (ryazanskaya-oblast, moskva). Every
+# Russian name gets its usual romanisations; a letter with several has them all. Still exact: no prefixes, no typos.
+_LAT = dict(zip('абвгдезиклмнопрстуф', 'a b v g d e z i k l m n o p r s t u f'.split()))
+_LAT.update({'ж': 'zh', 'ч': 'ch', 'ш': 'sh', 'щ': 'shch', 'ъ': '', 'ь': '', 'ы': 'y', 'э': 'e', 'х': ('kh', 'h'), 'ц': 'ts', 'й': ('y', 'i', 'j'),
+             'ю': ('yu', 'iu'), 'я': ('ya', 'ia', 'ja')})
+def latin(k):
+    """All romanisations of a normalised Russian name; one choice per letter for the whole name, so the list stays short."""
+    if not re.search('[а-я]', k): return set()
+    out = set()
+    for kh in _LAT['х']:
+        for j in _LAT['й']:
+            for yu, ya in zip(_LAT['ю'] + ('yu',), _LAT['я']):
+                m = {**_LAT, 'х': kh, 'й': j, 'ю': yu, 'я': ya}
+                v = ''.join(m.get(c, c) for c in k)
+                out |= {v, re.sub(r'(?<=[a-z])(yy|iy|ii|ij|yi)\b', 'y', v)}      # Краснодарский: krasnodarskiy, krasnodarsky
+    return {' '.join(v.split()) for v in out}
 
 def index(names):
     full, short = {}, {}
@@ -52,6 +69,16 @@ def index(names):
             if not v: continue
             k = norm(v); put(full, k, c); put(short, ' '.join(w for w in k.split() if w not in GENERIC), c)
         for a in ALIAS.get(c, '').split('|'): put(full, norm(a), c)
+    lat = {}, {}      # second, so that a romanisation never changes what an English name or an alias already means
+    for d, e in zip((full, short), lat):
+        for k, cs in d.items():
+            for v in latin(k):
+                for c in cs: put(e, v, c)
+                w = ' '.join(x for x in v.split() if x not in GENERIC)
+                if d is full and w: [put(lat[1], w, c) for c in cs]
+    for e in lat:
+        for k, cs in e.items():
+            if k not in full and k not in short and k not in TWO: (full if e is lat[0] else short).setdefault(k, set()).update(cs)
     return full, short
 
 _IDX = {}
@@ -90,3 +117,19 @@ def not_covered(x, names):
         hit = next((k for k, ns in _OUT_NAME if w in ns), None)
     if not hit or hit in names: return None
     return {'sent': raw[:40], **({'region': _OUT[hit]} if hit in _OUT else {}), 'note': NOT_COVERED}
+
+def slug(en):
+    """The region's page address on the map site; the same rule as slug() in errata-pulse/build_alerts.py."""
+    return re.sub(r'[^a-z0-9]+', '-', en.replace(' (occupied)', '').lower()).strip('-')
+
+def page_for(path, names, code=None):
+    """/ru/alerts/<guess>/ -> /ru/alerts/<the region's page>/, or None. For addresses the web server has no page for (30.12)."""
+    m = re.fullmatch(r'/(en|ru)/alerts/([^/]{2,80})/?', unmojibake(str(path)))
+    if not m: return None
+    g = re.sub(r'\.html?$', '', m[2]); c = lookup(g, names) or lookup(re.sub(r'[-_ ]occupied$', '', g), names)
+    if not c and code:
+        c = code(g) if re.fullmatch(r'[A-Za-z]{2}-[A-Za-z0-9]{2,3}', g) else None
+        if c not in names: c = None
+    if not c: return None
+    sl = slug(names[c]['en'])
+    return f'/{m[1]}/alerts/{sl}/' if sl != m[2] else None      # never back to the address that just failed

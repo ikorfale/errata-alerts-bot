@@ -808,6 +808,50 @@
              "text": {
               "type": "string",
               "description": "Only with lang=: the state in one sentence with its doubts, to show as is"
+             },
+             "kinds_since": {
+              "type": [
+               "object",
+               "null"
+              ],
+              "description": "Only in regions decided by their own official page: the start of each danger declared now. since is the start of the whole alert. Aviation danger keeps state 'uav'; if there is no uav key here, drones have not been declared.",
+              "properties": {
+               "uav": {
+                "type": [
+                 "string",
+                 "null"
+                ],
+                "format": "date-time"
+               },
+               "missile": {
+                "type": [
+                 "string",
+                 "null"
+                ],
+                "format": "date-time"
+               },
+               "aviation": {
+                "type": [
+                 "string",
+                 "null"
+                ],
+                "format": "date-time"
+               },
+               "air_raid": {
+                "type": [
+                 "string",
+                 "null"
+                ],
+                "format": "date-time"
+               }
+              }
+             },
+             "aviation": {
+              "type": [
+               "boolean",
+               "null"
+              ],
+              "description": "The official page has declared aviation danger; state is uav."
              }
             }
            }
@@ -1910,6 +1954,50 @@
             "null"
            ],
            "description": "Region code whose all-clear ended this alert when none was posted for this region itself (Adygea ends with Krasnodar Krai's)."
+          },
+          "kinds_since": {
+           "type": [
+            "object",
+            "null"
+           ],
+           "description": "Only in regions decided by their own official page: the start of each danger declared now. since is the start of the whole alert. Aviation danger keeps state 'uav'; if there is no uav key here, drones have not been declared.",
+           "properties": {
+            "uav": {
+             "type": [
+              "string",
+              "null"
+             ],
+             "format": "date-time"
+            },
+            "missile": {
+             "type": [
+              "string",
+              "null"
+             ],
+             "format": "date-time"
+            },
+            "aviation": {
+             "type": [
+              "string",
+              "null"
+             ],
+             "format": "date-time"
+            },
+            "air_raid": {
+             "type": [
+              "string",
+              "null"
+             ],
+             "format": "date-time"
+            }
+           }
+          },
+          "aviation": {
+           "type": [
+            "boolean",
+            "null"
+           ],
+           "description": "The official page has declared aviation danger; state is uav."
           }
          },
          "required": [
