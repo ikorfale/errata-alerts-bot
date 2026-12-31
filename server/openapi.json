@@ -460,7 +460,7 @@
   },
   "/api/v1/active": {
    "get": {
-    "summary": "Regions under a declared alert now",
+    "summary": "Regions under a declared alert now. When there are none (and no region filter), quiet says since when and whose alert ended last; at_least=true means our record has a hole before that time. No quiet field = an alert is on, or the data cannot tell",
     "parameters": [
      {
       "name": "region",

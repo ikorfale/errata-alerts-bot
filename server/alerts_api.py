@@ -818,6 +818,8 @@ def legacy(q):
     want = filt_regions(q)
     out = dict(j)
     if q.get('series', [''])[0] == '0': out.pop('series', None); out.pop('missile_series', None)
+    x = None if want else quiet_info(j)
+    if x: out['quiet'] = x
     if want:
         known = set(S.names) | set(j.get('active', {})) | set(j.get('cleared', {}))
         for k in ('active', 'cleared', 'missile_recent', 'missile_relay', 'uav_relay', 'official_sources'):
@@ -1016,6 +1018,39 @@ def alert_text(st, L, warn=None):
     if st.get('stale'): out += ' Подтверждений давно нет, тревога могла уже закончиться.' if ru else ' Not confirmed for hours, it may already be over.'
     return out
 
+def quiet_info(j=None):
+    """31.12: an empty map looked the same whether nothing was declared or something had broken. While no region is under alert: since when,
+    and whose alert ended last. Two records must agree: the change log gives the moment, the 5-minute snapshots must show no alert after it.
+    None = an alert is on, the data is old, or the records disagree: say nothing rather than guess. A hole in the snapshots or an alert the
+    map missed (known_missed.tsv) moves the start later, never earlier."""
+    j = S.live if j is None else j
+    if not j.get('updated') or j.get('active') or data_warning(): return None
+    ends = [c for c in list(getattr(S, 'carry', [])) + list(S.changes) if c.get('region') and not c.get('type') and c.get('to') == 'clear']
+    with S.lock: rows = S.snaps
+    if not ends or not rows: return None
+    c = max(ends, key=order_key); since = parse_t(c['at']); last, how, hole = c['region'], c.get('ended'), False
+    nxt = parse_t(j['updated'])
+    for t, a in reversed(rows):
+        if t < since: break
+        if a: return None
+        if (nxt - t).total_seconds() > SNAP_GAP: since, last, how, hole = nxt, None, None, True; break
+        nxt = t
+    else:
+        if nxt > since: since, last, how, hole = nxt, None, None, True   # the snapshots do not reach back to the last end
+    if not hole and (nxt - since).total_seconds() > SNAP_GAP: since, last, how, hole = nxt, None, None, True
+    for lo, hi, r, k, _ in getattr(S, 'known_missed', []):
+        if hi > since: since, last, how = hi, r, None
+    if since > parse_t(j['updated']): return None
+    out = {'since': iso(since), 'at_least': hole}
+    if last: out['last_alert'] = {'region': last, 'name_en': (S.names.get(last) or {}).get('en'), 'name_ru': (S.names.get(last) or {}).get('ru'), 'ended': how or 'unknown'}
+    return out
+
+def quiet_text(x, L):
+    ru = L == 'ru'; t = parse_t(x['since']); at = (t + dt.timedelta(hours=3)).strftime('%H:%M МСК %d.%m.%Y') if ru else t.strftime('%H:%M UTC on %d %b %Y')
+    out = (f' Так {"по меньшей мере " if x["at_least"] else ""}с {at}.' if ru else f' It has been so {"at least " if x["at_least"] else ""}since {at}.')
+    n = (x.get('last_alert') or {}).get('name_' + L)
+    return out + ((f' Последний регион, где была тревога: {n}.' if ru else f' The last region under alert was {n}.') if n else '')
+
 def page_line(q):
     """28.12 (#1306): the state as one HTML-escaped sentence that the web server puts into the alert pages as they are served, for readers
     that run no scripts: ChatGPT and other fetchers saw only 'Loading...'. With region= one region, without it the whole list. The time of
@@ -1034,6 +1069,8 @@ def page_line(q):
         SHORT = {'missile': ('ракеты', 'missile'), 'uav': ('БПЛА', 'UAV'), 'aviation': ('авиационная опасность', 'aviation danger'), 'air_raid': ('воздушная тревога', 'air raid alert')}
         rows = sorted(((S.names.get(c) or {}).get(L) or c) + ' (' + (' и ' if ru else ' and ').join(SHORT[x][0 if ru else 1] for x in alert_kinds.names(act[c])) + ((', давно без подтверждения' if ru else ', not confirmed for hours') if act[c].get('stale') else '') + ')' for c in act)
         out = (('Сейчас тревога объявлена в регионах: ' if ru else 'Alerts are declared now in: ') + ', '.join(rows) + '.') if rows else ('Сейчас ни в одном регионе тревога не объявлена.' if ru else 'No region has a declared alert now.')
+        x = None if rows else quiet_info(j)
+        if x: out += quiet_text(x, L)
     return html.escape(out + (f' Данные на {as_of}.' if ru else f' Data as of {as_of}.'))
 
 NET_F = os.path.join(LIVE, 'internet.json'); NET_EV_F = os.path.join(LIVE, 'internet_events.jsonl')
@@ -1627,7 +1664,7 @@ def api(path, q):
         with S.lock: last_snap = S.snaps[-1][0] if S.snaps else None
         return {**meta, 'ok': age is not None and age < 300, 'age_seconds': round(age) if age is not None else None,
                 'refresh_seconds': 60, 'history_from': iso(S.snaps[0][0]) if S.snaps else None,
-                'last_snapshot': iso(last_snap) if last_snap else None, 'regions_active': len(j.get('active') or {}),
+                'last_snapshot': iso(last_snap) if last_snap else None, 'regions_active': len(j.get('active') or {}), 'quiet': quiet_info(j),
                 'stream_clients': Handler.streams, 'fair_use': 'poll at most once a minute, or use /api/v1/stream',
                 **status_extra(q)}
     if path == '/api/v1/regions':
@@ -1649,7 +1686,8 @@ def api(path, q):
             if L: st['name'] = S.names.get(r, {}).get(L); st['text'] = alert_text(st, L, meta.get('data_warning'))
             if q.get('guidance', [''])[0] == '1': st['guidance'] = alerts_guidance.for_state(st, L)
             act.append(st)
-        return {**meta, 'count': len(act), 'active': act}
+        x = None if want or act else quiet_info(j)
+        return {**meta, 'count': len(act), 'active': act, **({'quiet': x} if x else {})}
     # 16.12: /v1/locate?lat=&lon= -> the region a point lies in, with its state. Home Assistant, ESP32 and phone
     # shortcuts know coordinates, not ISO codes. OpenStreetMap outlines (26.12, before: Natural Earth) simplified to ~0.3 km, so a point near a line
     # lists the neighbours in near_border; outside every outline (sea, coast) the closest region within 2 km is used
@@ -2003,7 +2041,7 @@ def openapi():
         '/api/alerts/': {'get': {'summary': 'Full live feed (schema 2)', 'parameters': [reg, P('series', '0 drops the 10-minute series')], 'responses': ok}},
         '/api/v1/status': {'get': {'summary': 'Freshness of the data', 'responses': ok}},
         '/api/v1/regions': {'get': {'summary': 'All region codes with names and state now', 'parameters': [P('lang', 'ru or en')], 'responses': ok}},
-        '/api/v1/active': {'get': {'summary': 'Regions under a declared alert now', 'parameters': [reg, P('lang', 'ru or en: adds name and text, one ready sentence with its doubts'), P('guidance', '1 adds a guidance object per region (see /api/v1/guidance)'), WAIT], 'responses': {**ok, '304': {'description': 'Not modified (If-None-Match; with wait: nothing changed within wait seconds)'}}}},
+        '/api/v1/active': {'get': {'summary': 'Regions under a declared alert now. When there are none (and no region filter), quiet says since when and whose alert ended last; at_least=true means our record has a hole before that time. No quiet field = an alert is on, or the data cannot tell', 'parameters': [reg, P('lang', 'ru or en: adds name and text, one ready sentence with its doubts'), P('guidance', '1 adds a guidance object per region (see /api/v1/guidance)'), WAIT], 'responses': {**ok, '304': {'description': 'Not modified (If-None-Match; with wait: nothing changed within wait seconds)'}}}},
         '/api/v1/locate': {'get': {'summary': 'The region a point lies in: give lat and lon (WGS84 decimal degrees) and get region code, names, state and since, plus near_border (regions whose outline is within 3 km; outlines are simplified to ~0.3 km). A point just off the coast (<=2 km) gets the nearest region with match=nearest_outline; farther is 404 with the nearest regions', 'parameters': [P('lat', 'latitude, e.g. 55.7558'), P('lon', 'longitude, e.g. 37.6173 (lng, longitude also accepted)'), P('ll', 'both at once: 55.7558,37.6173'), P('lang', 'ru or en: adds name in one language')], 'responses': {**ok, '400': {'description': 'lat/lon missing or out of range'}, '404': {'description': 'no region of this API within 2 km; nearest regions listed'}}}},
         '/api/v1/region/{code}': {'get': {'summary': 'One region, or up to 20 comma-joined codes (100, or all, with ?fields=; combined state + regions[]): state, hours 24 h / 7 d, recent intervals, guidance (meaning, what to do, caveats; lang=ru|en for one language)', 'parameters': [{'name': 'code', 'in': 'path', 'required': True, 'schema': {'type': 'string'}}, P('lang', 'ru or en: adds text (one ready sentence), names and guidance in one language'), P('codes', 'iso: read the codes as true ISO 3166-2 (RU-MOW = Moscow city); default is this API''s own codes, where RU-MOS is the city'), P('fields', 'comma-joined keys to keep, e.g. since,name_ru (region, state, updated always stay): ~70 bytes instead of ~2 KB for widgets and microcontrollers'), WAIT], 'responses': {**ok, '304': {'description': 'Not modified (If-None-Match; with wait: nothing changed within wait seconds)'}}}},
         '/api/v1/guidance': {'get': {'summary': 'What each state means, what to do, and every caveat (stale, relay, official lag, provisional...) in EN and RU', 'responses': ok}},
