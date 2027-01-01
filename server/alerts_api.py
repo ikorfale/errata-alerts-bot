@@ -318,7 +318,7 @@ class Store:
             if a and (first is None or a < first): first = a
             if a >= cut: rows.append(c)
             # newest by (at, n), not by file position: a catch-up record appended late may carry an older time
-            elif c.get('region') and c.get('type') not in ('retraction',) and \
+            elif c.get('region') and c.get('type') not in ('retraction', 'kind_added') and \
                     (c['region'] not in carry or order_key(c) > order_key(carry[c['region']])):
                 carry[c['region']] = c
         self.changes = rows
@@ -495,6 +495,16 @@ class Store:
                 ev.append({'at': at or iso(now()), 'type': 'provisional_cleared', 'region': r, 'from': a, 'to': b,
                            'source': 'official', 'reason': 'official_channel', 'was': self._prov.pop(r),
                            'alert_id': self._open_id.get(r)})
+            # 01.01: drones declared in a region already under aviation danger leave from/to at 'uav', so a client on changes or the stream
+            # was never told (the bot and push say it). Only when both states name their dangers: one that gains or loses its list is not news.
+            oa, na = old.get(r) or {}, new.get(r) or {}
+            if a == b != 'clear' and oa.get('kinds_since') and na.get('kinds_since'):
+                kf, kt = alert_kinds.names(oa), alert_kinds.names(na); add = [k for k in kt if k not in kf]
+                if add:
+                    c = {'at': at or iso(now()), 'type': 'kind_added', 'region': r, 'from': a, 'to': b, 'kinds_from': kf, 'kinds_to': kt, 'added': add,
+                         'source': na.get('source'), 'alert_id': self._open_id.get(r)}
+                    if na['kinds_since'].get(add[0]): c['posted_at'] = na['kinds_since'][add[0]]
+                    ev.append(c)
         if not ev: return
         self.stamp(ev)
         cut = iso(now() - dt.timedelta(hours=48))
@@ -1052,7 +1062,7 @@ def change_text(c, L):
         return (f"{name}: {join(old)} больше не на карте с {at(c['at'])}, но отбоя мы не видели. Подтверждений давно не было." if ru else
                 f"{name}: {join(old)} left the map at {at(c['at'])}, but we saw no all-clear. It had not been confirmed for a long time.") + tail
     add = [k for k in new if k not in old]; gone = [k for k in old if k not in new]; stay = [k for k in new if k in old]
-    t = at((c.get('declared_at') or c.get('posted_at') or c.get('since') or c['at']) if c.get('from') == 'clear' else c['at']); out = []
+    t = at((c.get('declared_at') or c.get('posted_at') or c.get('since') or c['at']) if c.get('from') == 'clear' else (c.get('posted_at') if ty == 'kind_added' else None) or c['at']); out = []
     if add: out.append(f"объявлена {join(add)} в {t}" if ru else f"{join(add)} declared at {t}")
     if gone: out.append(f"{join(gone)} больше не объявлена" + ('' if add else f" с {t}") if ru else f"{join(gone)} no longer declared" + ('' if add else f" since {t}"))
     if stay: out.append(f"{join(stay)} {'продолжаются' if len(stay) > 1 else 'продолжается'}" if ru else f"{join(stay)} {'continue' if len(stay) > 1 else 'continues'}")
@@ -1885,11 +1895,12 @@ def api(path, q):
         lim = page_limit(q)
         if lim is None: return 400, {'error': 'limit must be a whole number from 1 to 500', 'docs': DOCS}
         want = set(filt_regions(q)); L = lang_names(q)
-        with S.cond: ch = [c for c in S.changes if c['at'] > s and (not want or c['region'] in want)]
+        ls = S.log_since()   # 01.01: S.changes is trimmed only when a change arrives; in a quiet spell it holds older records, never served here
+        with S.cond: ch = [c for c in S.changes if c['at'] > s and c['at'] >= ls and (not want or c['region'] in want)]
         ch = [({**c, 'retracted': True, 'retracted_reason': S.retracted(c), **({'retracted_kinds': S.retracted_kinds(c)} if S.retracted_kinds(c) else {})}
                if S.retracted(c) else c) for c in ch]
         page, trunc, nxt = page_changes(sorted(ch, key=order_key), bool(s), lim); page = [worded(c, L) for c in page]
-        return {**meta, 'since': s or None, 'log_since': S.log_since(), 'count': len(ch), 'changes': page,
+        return {**meta, 'since': s or None, 'log_since': ls, 'count': len(ch), 'changes': page,
                 'truncated': trunc, 'next_since': nxt,
                 'note': 'region state changes seen live by this server, kept 48 h (persisted across restarts since 2026-11-29)'}
     if path == '/api/v1/openapi.json': return openapi()
@@ -2129,7 +2140,7 @@ def openapi():
         '/api/v1/bridge': {'get': {'summary': 'Crimean Bridge road: open or closed, since when, vehicles waiting for inspection on each side, closures of the last days', 'parameters': [P('days', '0.1-120, default 7'), P('lang', 'ru or en: adds text, one ready sentence')], 'responses': ok}},
         '/api/v1/corrections': {'get': {'summary': 'Periods of the published alert history that were changed afterwards, and the UTC days to fetch again', 'parameters': [P('region', 'region codes'), P('since', 'date or ISO time: only corrections made on or after that day')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/changelog': {'get': {'summary': 'API changelog (JSON); .atom for a feed reader', 'responses': ok}},
-        '/api/v1/stream': {'get': {'summary': 'Server-Sent Events: state, then change events. Each change/retraction/provisional_cleared event carries id: n (the change-log sequence); on reconnect send Last-Event-ID (or ?last_event_id=N) to receive every kept record after N', 'parameters': [reg, P('last_event_id', 'resume after this sequence n (same as the Last-Event-ID header)', False), P('lang', 'ru or en: adds name and text, one ready sentence, to every alert and change')], 'responses': {'200': {'description': 'text/event-stream'}, '400': {'description': 'None of the regions asked for is known'}}}},
+        '/api/v1/stream': {'get': {'summary': 'Server-Sent Events: state, then change events. Each change/retraction/provisional_cleared/kind_added event carries id: n (the change-log sequence); on reconnect send Last-Event-ID (or ?last_event_id=N) to receive every kept record after N', 'parameters': [reg, P('last_event_id', 'resume after this sequence n (same as the Last-Event-ID header)', False), P('lang', 'ru or en: adds name and text, one ready sentence, to every alert and change')], 'responses': {'200': {'description': 'text/event-stream'}, '400': {'description': 'None of the regions asked for is known'}}}},
     }
     for p in paths.values():   # 13.12: ?app= is accepted on every path
         for op in p.values(): op.setdefault('parameters', []).append(APP)
@@ -2558,7 +2569,7 @@ class Handler(BaseHTTPRequestHandler):
                 if lo > int(lei) + 1: emit('notice', {'type': 'resume_gap', 'last_event_id': int(lei), 'oldest_kept': lo,
                                                       'note': 'records between were dropped (48 h); the state event above is current'})
                 for c in sorted(back, key=lambda c: c['n']):
-                    if not want or c['region'] in want: emit(c['type'] if c.get('type') in ('retraction', 'provisional_cleared') else 'change', worded(c, L))
+                    if not want or c['region'] in want: emit(c['type'] if c.get('type') in ('retraction', 'provisional_cleared', 'kind_added') else 'change', worded(c, L))
             t_end = time.time() + 3600; warned = False
             while time.time() < t_end:
                 w = data_warning()   # 26.12 (#1257): a stopped collector sends no changes, and silence reads as calm
@@ -2573,7 +2584,7 @@ class Handler(BaseHTTPRequestHandler):
                     else: new = None
                 if new:
                     for c in new:
-                        if not want or c['region'] in want: emit(c['type'] if c.get('type') in ('retraction', 'provisional_cleared') else 'change', worded(c, L))
+                        if not want or c['region'] in want: emit(c['type'] if c.get('type') in ('retraction', 'provisional_cleared', 'kind_added') else 'change', worded(c, L))
                 else:
                     self.wfile.write(b': keepalive\n\n'); self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError): pass
