@@ -46,7 +46,7 @@ T = {
   'missile_tip': 'Ракетная опасность: сразу в укрытие, подальше от окон.',
   'subbed': 'Подписка: {l}', 'unknown': 'Не нашёл: {l}. Список кодов: /regions', 'none': 'Подписок нет. Пример: /sub RU-KRS',
   'quiet': 'Сейчас тревог нет: {l}', 'nothing': 'Сейчас объявленных тревог нет.', 'api_down': 'API тревог сейчас не отвечает, попробуйте позже.',
-  'unsubbed': 'Отписка: {l}', 'stale_mark': ' (нет новостей 4 ч)',
+  'late': 'Сообщение опоздало на {m} мин: Telegram не отвечал.', 'unsubbed': 'Отписка: {l}', 'stale_mark': ' (нет новостей 4 ч)',
  },
  'en': {
   'start': 'This bot sends declared air-raid alerts (UAV danger and missile danger) for Russian regions.\n\n'
@@ -63,7 +63,7 @@ T = {
   'missile_tip': 'Missile danger: take shelter now, away from windows.',
   'subbed': 'Subscribed: {l}', 'unknown': 'Not found: {l}. Codes: /regions', 'none': 'No subscriptions. Example: /sub RU-KRS',
   'quiet': 'No alerts now in: {l}', 'nothing': 'No declared alerts right now.', 'api_down': 'The alerts API is not answering, try later.',
-  'unsubbed': 'Unsubscribed: {l}', 'stale_mark': ' (no news for 4 h)',
+  'late': 'This message is {m} min late: Telegram was not answering.', 'unsubbed': 'Unsubscribed: {l}', 'stale_mark': ' (no news for 4 h)',
  }}[LANG if LANG in ('ru', 'en') else 'ru']
 
 lock = threading.RLock()     # re-entrant: send() may drop a blocked chat while an event is being handled
@@ -74,23 +74,31 @@ def get_json(url, timeout=30):
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.load(r)
 
-def tg(method, **params):
+def tg(method, tries=3, **params):
+    """Never raises: a dropped or silent connection is repeated, then {'ok': False} without an error_code."""
     data = urllib.parse.urlencode({k: (json.dumps(v) if isinstance(v, (dict, list)) else v) for k, v in params.items()}).encode()
     req = urllib.request.Request(f'https://api.telegram.org/bot{TOKEN}/{method}', data=data)
-    try:
-        with urllib.request.urlopen(req, timeout=70) as r:
-            return json.load(r)
-    except urllib.error.HTTPError as e:
-        body = json.loads(e.read().decode() or '{}')
-        if e.code == 429:                                   # Telegram flood limit: wait as told, then retry once
-            time.sleep(body.get('parameters', {}).get('retry_after', 5)); return tg(method, **params)
-        return body
+    for i in range(tries):
+        try:
+            with urllib.request.urlopen(req, timeout=70 if method == 'getUpdates' else 10) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            try: body = json.loads(e.read().decode() or '{}')
+            except ValueError: body = {'ok': False, 'error_code': e.code}
+            if e.code != 429: return body
+            time.sleep(body.get('parameters', {}).get('retry_after', 5))     # Telegram flood limit: wait as told
+        except Exception as e:
+            print(time.strftime('%H:%M:%S'), method, 'failed:', e, file=sys.stderr)
+            if i + 1 < tries: time.sleep(1)
+    return {'ok': False}
 
-def send(chat, text):
-    r = tg('sendMessage', chat_id=chat, text=text, disable_web_page_preview='true')
+def send(chat, text, tries=3):
+    """-> False when Telegram did not answer, so the message is worth another try later"""
+    r = tg('sendMessage', tries, chat_id=chat, text=text, disable_web_page_preview='true')
     if not r.get('ok') and r.get('error_code') == 403:      # user blocked the bot or kicked it from the group
         with lock: S['subs'].pop(str(chat), None); save()
     time.sleep(0.05)                                        # stay well under 30 messages a second
+    return bool(r.get('ok')) or 0 < r.get('error_code', 0) < 500
 
 # ---------- state: subscriptions and the last alert picture ----------
 def load():
@@ -168,8 +176,33 @@ def diff(old, new):
         if code not in new: yield code, ended(code, region(code))   # also after hours of silence: people were told it began
 
 def notify(code, text):
+    """Send to every subscriber. What Telegram did not take is owed: kept in the state file and sent when it answers again."""
     with lock: chats = [c for c, regs in S['subs'].items() if code in regs]
-    for c in chats: send(c, text)
+    down = False
+    for c in chats:
+        down = down or send(c, text) is False               # after one failure the rest wait for owed_loop, not for more timeouts
+        with lock:
+            owed = S.setdefault('owed', {}); owed.pop(f'{c}|{code}', None)     # a newer word about the region replaces an unsent one
+            if down: owed[f'{c}|{code}'] = [text, time.time()]
+    save()
+
+def owed_step():
+    """One round of late messages, oldest first; stops at the first failure. -> seconds to wait before the next round"""
+    with lock: todo = sorted((S.get('owed') or {}).items(), key=lambda x: x[1][1])
+    for key, (text, t) in todo:
+        chat, code = key.split('|'); late = time.time() - t
+        with lock:                                          # held while sending, so a fresh change cannot slip in between
+            if S['owed'].get(key) != [text, t]: continue
+            if late < 7200 and code in S['subs'].get(chat, []):
+                if send(chat, text + ('\n' + T['late'].format(m=max(1, round(late / 60))) if late >= 45 else ''), 1) is False: return 15
+            S['owed'].pop(key, None); save()
+    return 5
+
+def owed_loop():
+    while True:
+        try: wait = owed_step()
+        except Exception as e: print('owed:', e, file=sys.stderr); wait = 15
+        time.sleep(wait)
 
 def on_change(c):
     """One 'change' event: {"at", "region", "from", "to", "source"}."""
@@ -287,8 +320,10 @@ def updates_loop():
 if __name__ == '__main__':
     if not TOKEN: sys.exit('Set TELEGRAM_BOT_TOKEN (get one from @BotFather).')
     me = tg('getMe')
+    while not me.get('ok') and not me.get('error_code'): time.sleep(10); me = tg('getMe')     # no network yet: wait, do not die
     if not me.get('ok'): sys.exit(f'Telegram refused the token: {me}')
     print('running as @' + me['result']['username'])
     load_names()
     threading.Thread(target=stream_loop, daemon=True).start()
+    threading.Thread(target=owed_loop, daemon=True).start()
     updates_loop()
