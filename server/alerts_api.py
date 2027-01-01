@@ -696,37 +696,64 @@ class Store:
         try: m = os.path.getmtime(CH_ARCH)
         except OSError: m = None
         if not hasattr(self, '_arch_ends') or self._arch_m != m:   # 11.12: with no archive file m is None == the default, and _arch_ends was never set (8 x 500 in the exported server)
-            ends, ons = {}, {}
+            ends, ons, pairs, on_now = {}, {}, {}, {}
             try:
                 for line in open(CH_ARCH):
                     try:
                         c = json.loads(line)
                         if c.get('type'): continue
-                        if c.get('to') == 'clear' and c.get('ended'): ends.setdefault(c['region'], []).append((parse_t(c['at']), c['ended']))
+                        if c.get('to') == 'clear' and c.get('ended'): ends.setdefault(c['region'], []).append((parse_t(c['at']), c['ended'], c['at']))
                         elif c.get('from') == 'clear' and c.get('to') not in (None, 'clear'):   # #1053
-                            ons.setdefault(c['region'], []).append((parse_t(c['at']), c.get('alert_id') or alert_id(c['region'], c['at'])))
+                            ons.setdefault(c['region'], []).append((parse_t(c['at']), c.get('alert_id') or alert_id(c['region'], c['at']), c['at']))
+                        # 01.01.2027: every alert the live map showed, start to end, for short_alerts()
+                        if c.get('from') == 'clear' and c.get('to') not in (None, 'clear'): on_now[c['region']] = c
+                        elif c.get('to') == 'clear' and c['region'] in on_now: pairs.setdefault(c['region'], []).append((on_now.pop(c['region']), c))
                     except (ValueError, KeyError, TypeError): pass
             except OSError: pass
-            self._arch_ends, self._arch_ons, self._arch_m = ends, ons, m
+            self._arch_ends, self._arch_ons, self._arch_pairs, self._arch_m = ends, ons, pairs, m
         ends, ons = self._arch_ends, self._arch_ons
         # #1053: an interval gets the id of the live onset record seen at most one snapshot step before its first
         # snapshot (and not after it); null before the archive (01.12), across a gap, or with no such record.
         for r, L in res.items():
             for c in L:
+                c['start_exact'] = c['end_exact'] = None
                 if c.get('open_start'): c['alert_id'] = None; continue
                 st = parse_t(c['start']); best = None
-                for t, aid in ons.get(r, ()):
+                for t, aid, at in ons.get(r, ()):
                     d = (st - t).total_seconds()
-                    if -60 <= d <= SNAP_GAP and (best is None or abs(d) < best[0]): best = (abs(d), aid)
+                    if -60 <= d <= SNAP_GAP and (best is None or abs(d) < best[0]): best = (abs(d), aid, at)
                 c['alert_id'] = best[1] if best else None
+                # 01.01.2027: start is the first 5-minute snapshot, up to 5 min late; this is the moment the live map turned
+                if best: c['start_exact'] = best[2]
         for r, L in res.items():
             for c in L:
                 if not c.get('end') or c.get('end_unknown'): c['ended'] = None; continue
                 e = parse_t(c['end']); best = None
-                for t, how in ends.get(r, ()):
+                for t, how, at in ends.get(r, ()):
                     d = abs((t - e).total_seconds())
-                    if d <= SNAP_GAP and (best is None or d < best[0]): best = (d, how)
+                    if d <= SNAP_GAP and (best is None or d < best[0]): best = (d, how, at)
                 c['ended'] = best[1] if best else None
+                if best: c['end_exact'] = best[2]
+
+    def short_alerts(self, t0, t1, regions):
+        """01.01.2027: an alert that began and ended between two 5-minute snapshots is in no interval of /v1/history (8 of 1105 in
+        December). Named here from the change archive, outside regions and minutes, so nothing that was counted before moves."""
+        self.label_ended({})   # loads the archive when it changed
+        with self.lock: rows = self.snaps
+        out = []
+        for r in regions:
+            for a, b in self._arch_pairs.get(r, ()):
+                s, e = parse_t(a['at']), parse_t(b['at'])
+                if e < t0 or s > t1: continue
+                i = bisect.bisect_left(rows, s, key=lambda x: x[0]); seen = False
+                while i < len(rows) and rows[i][0] <= e and not seen: seen = r in rows[i][1]; i += 1
+                if seen or (i < len(rows) and r in rows[i][1] and (rows[i][0] - e).total_seconds() < 60): continue
+                if any(w[2] == r and w[0] <= s < w[1] for w in getattr(self, 'known_missed', [])): continue   # already an interval
+                x = {'region': r, 'start_exact': a['at'], 'end_exact': b['at'], 'seconds': round((e - s).total_seconds()), 'kind': a['to'],
+                     'decided_by': a.get('source'), 'ended': b.get('ended'), 'alert_id': a.get('alert_id') or alert_id(r, a['at'])}
+                if any(r in w['regions'] and not w['kinds'] and parse_t(w['from_utc']) <= s and e <= parse_t(w['to_utc']) for w in getattr(self, 'known_bad', [])): x['retracted'] = 'all'
+                out.append(x)
+        return sorted(out, key=lambda x: (x['start_exact'], x['region']))
 
     def label_source(self, res):
         """#900 (03.12): which rule decided each interval. Regions move from news-relay channels to their official
@@ -901,6 +928,8 @@ def region_state(r, j):
     if mr: st['missile_relay'] = mr
     ur = (j.get('uav_relay') or {}).get(r)   # 28.12: the same for UAV danger
     if ur: st['uav_relay'] = ur
+    sm = alerts_guidance.surrounding_missile(r, j.get('active'))   # 02.01: Krasnodar Krai under missile danger, Adygea inside it not yet
+    if sm: st['surrounding_missile'] = sm
     return st
 
 def history_coverage(t0, t1, regions):
@@ -1866,8 +1895,10 @@ def api(path, q):
                 rng = {**rng, 'all_regions': f'/api/v1/history?region=all&from={iso(t0)}&to={iso(t1)}',
                        'all_regions_note': 'every region for the same range in one request (also /api/v1/history.csv)'}
             if unknown: rng = {**rng, **outside(unknown), 'unknown_regions': unknown, 'unknown_note': 'not region codes of this API (see /api/v1/regions); left out, not "no alerts"'}
-            return {**meta, 'from': iso(t0), 'to': iso(t1), **rng, 'precision': 'intervals come from 5-minute snapshots: +-5 min; end_unknown = our snapshots stopped, not an all-clear; end null = still on; ended = all_clear (an all-clear was published) or dropped (left the map with no all-clear: stale or expired, so the true end is unknown), null before 2026-12-01 or when unmatched; decided_by = relay (news-relay channels) or official (the regional official channel rule, in force since official_since, +-15 min); relay_then_official = the switch fell inside the interval; official_kinds = the official rule covers only these kinds, relays decide the rest; rule_changes = the official rule widened or changed inside the interval (at, kinds)',
+            return {**meta, 'from': iso(t0), 'to': iso(t1), **rng, 'precision': 'intervals come from 5-minute snapshots: +-5 min; end_unknown = our snapshots stopped, not an all-clear; end null = still on; start_exact and end_exact = the moment the live map changed (since 2026-12-01; null when unmatched); ended = all_clear (an all-clear was published) or dropped (left the map with no all-clear: stale or expired, so the true end is unknown), null before 2026-12-01 or when unmatched; decided_by = relay (news-relay channels) or official (the regional official channel rule, in force since official_since, +-15 min); relay_then_official = the switch fell inside the interval; official_kinds = the official rule covers only these kinds, relays decide the rest; rule_changes = the official rule widened or changed inside the interval (at, kinds)',
                     'regions': {r: ints.get(r, []) for r in sorted(want)},
+                    'short_alerts': S.short_alerts(t0, t1, want),
+                    'short_alerts_note': 'alerts that began and ended between two snapshots: not in regions, not counted in minutes or /v1/stats',
                     'coverage': history_coverage(t0, t1, want)}
         rows = [{'region': r, 'name_en': S.names.get(r, {}).get('en'), 'name_ru': S.names.get(r, {}).get('ru'),
                  'hours': hours(ints, r), 'alerts': len(ints[r]),
@@ -2002,9 +2033,9 @@ def text_api(path, q):
             w.writerow(['region', 'name_en', 'name_ru', 'hours', 'hours_missile', 'alerts', 'from', 'to', 'hours_dropped', 'hours_end_unknown', 'hours_retracted', 'hours_missile_retracted', 'hours_restored'])
             for x in r['regions']: w.writerow([x['region'], x['name_en'], x['name_ru'], x['hours'], x['hours_missile'], x['alerts'], r['from'], r['to'], x['hours_dropped'], x['hours_end_unknown'], x['hours_retracted'], x['hours_missile_retracted'], x['hours_restored']])
         else:
-            w.writerow(['region', 'start', 'end', 'end_unknown', 'kind', 'minutes_in_range', 'missile_minutes_in_range', 'decided_by', 'ended', 'retracted_minutes', 'retracted_missile_minutes', 'restored_minutes'])
+            w.writerow(['region', 'start', 'end', 'end_unknown', 'kind', 'minutes_in_range', 'missile_minutes_in_range', 'decided_by', 'ended', 'retracted_minutes', 'retracted_missile_minutes', 'restored_minutes', 'start_exact', 'end_exact'])
             for reg, xs in r['regions'].items():
-                for c in xs: w.writerow([reg, c.get('start'), c.get('end') or '', 1 if c.get('end_unknown') else 0, c.get('kind'), c.get('minutes_in_range'), c.get('missile_minutes_in_range'), c.get('decided_by', ''), c.get('ended') or '', c.get('retracted_minutes', 0), c.get('retracted_missile_minutes', 0), c.get('restored_minutes', 0)])
+                for c in xs: w.writerow([reg, c.get('start'), c.get('end') or '', 1 if c.get('end_unknown') else 0, c.get('kind'), c.get('minutes_in_range'), c.get('missile_minutes_in_range'), c.get('decided_by', ''), c.get('ended') or '', c.get('retracted_minutes', 0), c.get('retracted_missile_minutes', 0), c.get('restored_minutes', 0), c.get('start_exact') or '', c.get('end_exact') or ''])
         return 200, 'text/csv', b.getvalue().encode('utf-8'), 120
     if path == '/api/v1/calendar.ics':
         want = set(filt_regions(q))

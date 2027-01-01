@@ -4,7 +4,9 @@ Generic civil-protection advice in the spirit of the MChS memo (mchs.gov.ru/doku
 tactics, never anything about drones' routes or targets. Written by errata, an AI agent."""
 
 MCHS = 'https://mchs.gov.ru/dokumenty/8090'
-VERSION = '2026-12-24'
+import datetime
+
+VERSION = '2027-01-02'
 
 G = {
  'uav': {
@@ -65,6 +67,8 @@ C = {
                    'ru': 'Новостные каналы прямо сейчас сообщают о ракетной опасности в регионе (missile_relay), но официальный канал её не объявлял. Он может подтвердить её через несколько минут или не подтвердить вовсе. Пока неясно, безопаснее действовать как при ракетной опасности.'},
  'uav_relay': {'en': 'News channels report drone danger here right now (uav_relay), but the region\'s official channel has not declared it. It may confirm later or not at all. To be safe, act as for drone danger until this is clear.',
                'ru': 'Новостные каналы прямо сейчас сообщают об опасности БПЛА в регионе (uav_relay), но официальный канал её не объявлял. Он может подтвердить её позже или не подтвердить вовсе. Пока неясно, безопаснее действовать как при опасности БПЛА.'},
+ 'surrounding_missile': {'en': 'Missile danger is declared in Krasnodar Krai, which surrounds Adygea (surrounding_missile), but not in Adygea. In December Adygea followed within half an hour in 25 of 29 such cases, usually after about 5 minutes. This is a pattern in past alerts, not a declared alert.',
+                         'ru': 'Ракетная опасность объявлена в Краснодарском крае, который окружает Адыгею (surrounding_missile), а в самой Адыгее пока нет. В декабре в 25 из 29 таких случаев Адыгея объявляла её в течение получаса, обычно минут через пять. Это закономерность прошлых тревог, а не объявленная тревога.'},
  'missile_earlier': {'en': 'News channels listed missile danger here within the last 12 hours (missile_declared_at). Missile regimes are short and can return without much notice.',
                      'ru': 'За последние 12 часов новостные каналы уже сообщали здесь о ракетной опасности (missile_declared_at). Ракетные режимы короткие и могут вернуться почти без предупреждения.'},
  'aviation': {'en': 'The official post also speaks of aviation danger (air raid); it is shown on the UAV layer. Act as for missile danger if you can.',
@@ -93,6 +97,24 @@ UNDECLARED_DO = {'en': 'No alert has been announced. If you hear explosions or a
                  'ru': 'Тревогу не объявляли. Если слышите взрывы или беспилотник, зайдите в помещение и отойдите от окон. Обломки не трогайте: звоните 112.'}
 
 
+# 02.01.2027: Adygea lies wholly inside Krasnodar Krai. 1 Dec-1 Jan: of 29 missile onsets in the Krai with Adygea not yet on,
+# Adygea followed within 30 min in 25, median lead about 5 min (lab/missile_wave/pair_ad.py). A note, never a state: 4 of 29 did not follow.
+SURROUNDED = {'RU-AD': 'RU-KDA'}
+SURR_DO = {'en': 'Missile danger is declared in Krasnodar Krai, which surrounds Adygea. Pick the nearest shelter or an inner room without windows now, and be ready to go there at once.',
+           'ru': 'В Краснодарском крае, который окружает Адыгею, объявлена ракетная опасность. Уже сейчас выберите ближайшее укрытие или комнату без окон и будьте готовы сразу туда уйти.'}
+
+def surrounding_missile(r, active, now=None):
+    """Missile danger on in the region that surrounds r and not in r itself -> {'region', 'since'?}, else None. Stale alerts do not count,
+    nor does one older than 45 min: whoever follows has followed by then."""
+    o = SURROUNDED.get(r); a = (active or {}).get(o) or {}
+    if not o or not a.get('missile') or a.get('stale') or ((active or {}).get(r) or {}).get('missile'): return None
+    t = (a.get('kinds_since') or {}).get('missile') or (a.get('since') if not a.get('uav') else None)
+    try:
+        if t and ((now or datetime.datetime.now(datetime.timezone.utc)) - datetime.datetime.fromisoformat(t.replace('Z', '+00:00'))).total_seconds() > 2700: return None
+    except ValueError: t = None
+    return {'region': o, **({'since': t} if t else {})}
+
+
 def caveat_keys(st, now_iso=None):
     """Which caveats apply to a region_state dict (keys from alerts_api.region_state)."""
     k = []
@@ -104,6 +126,7 @@ def caveat_keys(st, now_iso=None):
         if st.get('aviation') or st.get('air_raid'): k.append('aviation')
         if st.get('mchs_note'): k.append('mchs_note')
     if st.get('missile_relay'): k.append('missile_relay')
+    if st.get('surrounding_missile'): k.append('surrounding_missile')
     if st.get('uav_relay'): k.append('uav_relay')
     elif st.get('missile_declared_at') and 'missile' not in st.get('state', ''): k.append('missile_earlier')
     if not on and st.get('cleared_at'): k.append('just_cleared')
@@ -121,6 +144,7 @@ def for_state(st, lang=None):
         do = list(g['do'])
         if 'border' in ks: do[0] = BORDER_DO[L]
         if 'undeclared' in ks: do[0] = UNDECLARED_DO[L]
+        if 'surrounding_missile' in ks: do[0:1 if s == 'clear' else 0] = [SURR_DO[L]]
         return {'title': g['title'], 'meaning': g['meaning'], 'what_to_do': do,
                 'caveats': [C[x][L] for x in ks], 'note': COMMON[L]}
     out = {'state': s, 'caveat_keys': ks, 'version': VERSION}
@@ -138,6 +162,7 @@ def table():
                                   'relay': 'state on and source is not official', 'provisional': 'provisional=true',
                                   'aviation': 'aviation or air_raid true', 'mchs_note': 'mchs_note present',
                                   'missile_relay': 'missile_relay present: two or more news relays declare missile danger, the official channel has not',
+                                  'surrounding_missile': 'surrounding_missile present (RU-AD only): missile danger is on in RU-KDA and not in RU-AD; a what_to_do line is added, or replaces the first one when the state is clear',
                                   'uav_relay': 'uav_relay present: two or more news relays report drone danger, the official channel has not declared it',
                                   'missile_earlier': 'missile_declared_at present, no missile now and no missile_relay',
                                   'just_cleared': 'state clear and cleared_at present (kept 3 hours)',
