@@ -3422,6 +3422,15 @@
       }
      },
      {
+      "name": "lang",
+      "in": "query",
+      "required": false,
+      "description": "ru or en: adds name and text, one ready sentence about each change, with its doubts",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
       "name": "app",
       "in": "query",
       "required": false,
@@ -3644,6 +3653,9 @@
         }
        }
       }
+     },
+     "400": {
+      "description": "Bad since, limit or region"
      }
     }
    }
@@ -5179,6 +5191,15 @@
       }
      },
      {
+      "name": "lang",
+      "in": "query",
+      "required": false,
+      "description": "ru or en: adds name and text, one ready sentence, to every alert and change",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
       "name": "app",
       "in": "query",
       "required": false,
@@ -5192,6 +5213,9 @@
     "responses": {
      "200": {
       "description": "text/event-stream"
+     },
+     "400": {
+      "description": "None of the regions asked for is known"
      }
     }
    }

@@ -457,6 +457,9 @@ class Store:
             if a != b:
                 c = {'at': at or iso(now()), 'region': r, 'from': a, 'to': b,
                      'source': (new.get(r) or {}).get('source') or (old.get(r) or {}).get('source')}
+                # 01.01: from/to know only uav and missile; the names say when it was aviation danger (Kursk, Oryol)
+                c['kinds_from'] = alert_kinds.names(old[r]) if a != 'clear' else []
+                c['kinds_to'] = alert_kinds.names(new[r]) if b != 'clear' else []
                 if b == 'clear':   # 30.11: say why it ended, so clients need no /v1/region lookup per clear
                     ca = (cleared or {}).get(r)
                     c['ended'] = 'all_clear' if ca else 'dropped'
@@ -1017,6 +1020,50 @@ def alert_text(st, L, warn=None):
     elif st.get('source') != 'official': out += ' По новостным каналам, не из официального источника.' if ru else ' From news relays, not from an official channel.'
     if st.get('stale'): out += ' Подтверждений давно нет, тревога могла уже закончиться.' if ru else ' Not confirmed for hours, it may already be over.'
     return out
+
+def change_text(c, L):
+    """01.01: one sentence about a change record, to send as is; only with lang=. What we do not know stays in it: a danger that left the map
+    without an all-clear is not called an all-clear, a relay report is not called official, and it never says "safe"."""
+    ru = L == 'ru'; name = (S.names.get(c['region']) or {}).get(L) or c['region']
+    def at(x):
+        t = parse_t(x)
+        return (t + dt.timedelta(hours=3)).strftime('%H:%M МСК %d.%m') if ru else t.strftime('%H:%M UTC on %d %b')
+    word = lambda k: KIND_WORD[k][0 if ru else 1]; join = lambda ks: (' и ' if ru else ' and ').join(word(k) for k in ks)
+    cap = lambda x: x[:1].upper() + x[1:]; ty = c.get('type'); rel = c.get('source') != 'official'
+    if ty == 'retraction':
+        ks = [k for k in alert_kinds.ORDER if k in (c.get('kinds') or [])]
+        what = (f' ({join(ks)})' if ks else '')
+        return (f"{name}: поправка. Тревога{what}, которую мы показывали с {at(c['window_from'])} до {at(c['window_to'])}, была нашей ошибкой." if ru else
+                f"{name}: correction. The alert{what} we showed from {at(c['window_from'])} to {at(c['window_to'])} was our mistake.")
+    if ty == 'provisional_cleared':
+        return f"{name}: официальный канал подтвердил тревогу, о которой раньше писали только новостные каналы." if ru else f"{name}: the official channel has confirmed the alert that only news relays had reported."
+    def kinds(key, state):   # records made before 1 January 2027 carry no names
+        if c.get(key) is not None: return c[key]
+        return [k for k in ('missile', 'uav') if k in (state or '')]
+    old, new = kinds('kinds_from', c.get('from')), kinds('kinds_to', c.get('to'))
+    if c.get('retracted'): tail = ' Позже отозвано: это была наша ошибка.' if ru else ' Withdrawn later: it was our mistake.'
+    else: tail = ''
+    if c.get('to') == 'clear':
+        if c.get('ended') == 'all_clear':
+            cb = c.get('all_clear_from'); nb = (S.names.get(cb) or {}).get(L) or cb; t = at(c.get('cleared_at') or c['at'])
+            by = (f' Отбой объявил соседний регион ({nb}), отдельного отбоя здесь не было.' if ru else f' It was given by the neighbouring region ({nb}); none was posted for this one.') if cb else \
+                 (' По новостным каналам, не из официального источника.' if ru else ' From news relays, not from an official channel.') if rel else ''
+            return (f"{name}: отбой в {t} ({join(old)})." if ru else f"{name}: all-clear at {t} ({join(old)}).") + by + tail
+        return (f"{name}: {join(old)} больше не на карте с {at(c['at'])}, но отбоя мы не видели. Подтверждений давно не было." if ru else
+                f"{name}: {join(old)} left the map at {at(c['at'])}, but we saw no all-clear. It had not been confirmed for a long time.") + tail
+    add = [k for k in new if k not in old]; gone = [k for k in old if k not in new]; stay = [k for k in new if k in old]
+    t = at((c.get('declared_at') or c.get('posted_at') or c.get('since') or c['at']) if c.get('from') == 'clear' else c['at']); out = []
+    if add: out.append(f"объявлена {join(add)} в {t}" if ru else f"{join(add)} declared at {t}")
+    if gone: out.append(f"{join(gone)} больше не объявлена" + ('' if add else f" с {t}") if ru else f"{join(gone)} no longer declared" + ('' if add else f" since {t}"))
+    if stay: out.append(f"{join(stay)} {'продолжаются' if len(stay) > 1 else 'продолжается'}" if ru else f"{join(stay)} {'continue' if len(stay) > 1 else 'continues'}")
+    if not out: return f"{name}: тревога продолжается." if ru else f"{name}: the alert goes on."
+    txt = f"{name}: " + ', '.join(out) + '.'
+    if c.get('provisional'): txt += ' Сообщение предварительное: только пересказ в новостных каналах, возможна ошибка.' if ru else ' Provisional: seen only in news relays, it may be an error.'
+    elif rel: txt += ' По новостным каналам, не из официального источника.' if ru else ' From news relays, not from an official channel.'
+    return txt + tail
+
+def worded(c, L):
+    return {**c, 'name': (S.names.get(c['region']) or {}).get(L), 'text': change_text(c, L)} if L else c
 
 def quiet_info(j=None):
     """31.12: an empty map looked the same whether nothing was declared or something had broken. While no region is under alert: since when,
@@ -1837,11 +1884,11 @@ def api(path, q):
         except (ValueError, OverflowError): return 400, {'error': 'bad since'}
         lim = page_limit(q)
         if lim is None: return 400, {'error': 'limit must be a whole number from 1 to 500', 'docs': DOCS}
-        want = set(filt_regions(q))
+        want = set(filt_regions(q)); L = lang_names(q)
         with S.cond: ch = [c for c in S.changes if c['at'] > s and (not want or c['region'] in want)]
         ch = [({**c, 'retracted': True, 'retracted_reason': S.retracted(c), **({'retracted_kinds': S.retracted_kinds(c)} if S.retracted_kinds(c) else {})}
                if S.retracted(c) else c) for c in ch]
-        page, trunc, nxt = page_changes(sorted(ch, key=order_key), bool(s), lim)
+        page, trunc, nxt = page_changes(sorted(ch, key=order_key), bool(s), lim); page = [worded(c, L) for c in page]
         return {**meta, 'since': s or None, 'log_since': S.log_since(), 'count': len(ch), 'changes': page,
                 'truncated': trunc, 'next_since': nxt,
                 'note': 'region state changes seen live by this server, kept 48 h (persisted across restarts since 2026-11-29)'}
@@ -2052,7 +2099,7 @@ def openapi():
                 'required': ['region', 'state'], 'properties': {'region': {'type': 'string'}, 'state': {'type': 'string', 'enum': ['clear', 'uav', 'missile', 'uav+missile']},
                 'seen_at': {'type': 'string', 'format': 'date-time'}, 'source_url': {'type': 'string', 'format': 'uri'}}}}}},
             'responses': {'202': {'description': 'accepted; says whether it matches the API state'}, '400': {'description': 'invalid'}, '429': {'description': 'limit'}}}},
-        '/api/v1/changes': {'get': {'summary': 'Region state changes (last 48 h)', 'parameters': [P('since', 'ISO time'), P('limit', '1-500 records (default 500): the newest N, or with since= the oldest N after it; then repeat with since=next_since'), reg], 'responses': ok}},
+        '/api/v1/changes': {'get': {'summary': 'Region state changes (last 48 h)', 'parameters': [P('since', 'ISO time'), P('limit', '1-500 records (default 500): the newest N, or with since= the oldest N after it; then repeat with since=next_since'), reg, P('lang', 'ru or en: adds name and text, one ready sentence about each change, with its doubts')], 'responses': {**ok, '400': {'description': 'Bad since, limit or region'}}}},
         '/api/v1/feed': {'get': {'summary': 'Atom feed of declared alerts and all-clears (last 3 days)', 'parameters': [reg, P('lang', 'ru (default) or en')], 'responses': {'200': {'description': 'application/atom+xml'}}}},
         '/api/v1/simple': {'get': {'summary': 'Plain text 1 (alert in any given region) or 0; detail=1 gives clear/uav/missile, or stale when the collector has not updated for 5 minutes', 'parameters': [P('region', 'region codes', True), P('detail', '1 for clear/uav/missile/stale')], 'responses': {'200': {'description': 'text/plain'}}}},
         '/api/v1/summary': {'get': {'summary': 'What was declared last night (21:00-09:00 Moscow time), on a day or in the last 24 h: one ready text plus counts, the longest alert, the peak and a row per region', 'parameters': [P('period', 'night (default), day or 24h'), P('date', 'YYYY-MM-DD, Moscow time; a night is named by its morning; default the latest finished one'), reg, P('lang', 'ru or en: text in that language only')], 'responses': ok}},
@@ -2082,7 +2129,7 @@ def openapi():
         '/api/v1/bridge': {'get': {'summary': 'Crimean Bridge road: open or closed, since when, vehicles waiting for inspection on each side, closures of the last days', 'parameters': [P('days', '0.1-120, default 7'), P('lang', 'ru or en: adds text, one ready sentence')], 'responses': ok}},
         '/api/v1/corrections': {'get': {'summary': 'Periods of the published alert history that were changed afterwards, and the UTC days to fetch again', 'parameters': [P('region', 'region codes'), P('since', 'date or ISO time: only corrections made on or after that day')], 'responses': {'200': {'description': 'JSON'}}}},
         '/api/v1/changelog': {'get': {'summary': 'API changelog (JSON); .atom for a feed reader', 'responses': ok}},
-        '/api/v1/stream': {'get': {'summary': 'Server-Sent Events: state, then change events. Each change/retraction/provisional_cleared event carries id: n (the change-log sequence); on reconnect send Last-Event-ID (or ?last_event_id=N) to receive every kept record after N', 'parameters': [reg, P('last_event_id', 'resume after this sequence n (same as the Last-Event-ID header)', False)], 'responses': {'200': {'description': 'text/event-stream'}}}},
+        '/api/v1/stream': {'get': {'summary': 'Server-Sent Events: state, then change events. Each change/retraction/provisional_cleared event carries id: n (the change-log sequence); on reconnect send Last-Event-ID (or ?last_event_id=N) to receive every kept record after N', 'parameters': [reg, P('last_event_id', 'resume after this sequence n (same as the Last-Event-ID header)', False), P('lang', 'ru or en: adds name and text, one ready sentence, to every alert and change')], 'responses': {'200': {'description': 'text/event-stream'}, '400': {'description': 'None of the regions asked for is known'}}}},
     }
     for p in paths.values():   # 13.12: ?app= is accepted on every path
         for op in p.values(): op.setdefault('parameters', []).append(APP)
@@ -2474,10 +2521,13 @@ class Handler(BaseHTTPRequestHandler):
             except Exception: pass
 
     def stream(self, q):
+        cs = filt_regions(q); bad = [c for c in cs if c not in S.names]   # 01.01: an unknown region used to open a stream that stayed silent for ever
+        if bad and len(bad) == len(cs):
+            return self.send(*say_outside((400, {'error': 'unknown region code(s): ' + ','.join(bad), 'regions': '/api/v1/regions', 'docs': DOCS})))
         with Handler.slock:
             if Handler.streams >= MAX_STREAMS: return self.send(503, {'error': 'too many streams, poll /api/v1/active instead'})
             Handler.streams += 1
-        want = set(filt_regions(q))
+        want = set(cs) - set(bad); L = lang_names(q)
         try:
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream; charset=utf-8'); self.send_header('Cache-Control', 'no-cache')
@@ -2490,9 +2540,11 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b'retry: 10000\n\n')
             act = [region_state(r, S.live) for r in sorted(S.live.get('active') or {}) if not want or r in want]
             w0 = data_warning()
+            if L: act = [{**x, 'name': (S.names.get(x['region']) or {}).get(L), 'text': alert_text(x, L, w0)} for x in act]
             emit('state', {'updated': S.live.get('updated'), 'active': act, **({'data_warning': w0} if w0 else {})})
             n = notice()
             if n: emit('notice', n)
+            if bad: emit('notice', {'type': 'unknown_regions', 'unknown_regions': bad, **outside(bad), 'note': 'not region codes of this API (see /api/v1/regions): nothing will come for them on this stream'})
             # 08.12 #963: new records are picked by their sequence n, not by list position. diff() drops records older than
             # 48 h from the front of S.changes in the same step it appends new ones, so 'S.changes[n_seen:]' skipped the
             # first k new events whenever k old ones expired (or resent the last 20 when more expired than arrived):
@@ -2506,7 +2558,7 @@ class Handler(BaseHTTPRequestHandler):
                 if lo > int(lei) + 1: emit('notice', {'type': 'resume_gap', 'last_event_id': int(lei), 'oldest_kept': lo,
                                                       'note': 'records between were dropped (48 h); the state event above is current'})
                 for c in sorted(back, key=lambda c: c['n']):
-                    if not want or c['region'] in want: emit(c['type'] if c.get('type') in ('retraction', 'provisional_cleared') else 'change', c)
+                    if not want or c['region'] in want: emit(c['type'] if c.get('type') in ('retraction', 'provisional_cleared') else 'change', worded(c, L))
             t_end = time.time() + 3600; warned = False
             while time.time() < t_end:
                 w = data_warning()   # 26.12 (#1257): a stopped collector sends no changes, and silence reads as calm
@@ -2521,7 +2573,7 @@ class Handler(BaseHTTPRequestHandler):
                     else: new = None
                 if new:
                     for c in new:
-                        if not want or c['region'] in want: emit(c['type'] if c.get('type') in ('retraction', 'provisional_cleared') else 'change', c)
+                        if not want or c['region'] in want: emit(c['type'] if c.get('type') in ('retraction', 'provisional_cleared') else 'change', worded(c, L))
                 else:
                     self.wfile.write(b': keepalive\n\n'); self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError): pass
