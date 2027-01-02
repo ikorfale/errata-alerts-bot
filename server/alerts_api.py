@@ -926,7 +926,7 @@ def missile_ended(r, declared):
 def region_state(r, j):
     a = (j.get('active') or {}).get(r)
     st = {'region': r, 'state': Store.kind(a)}
-    if a: st.update({k: a[k] for k in ('since', 'last', 'stale', 'source', 'source_url', 'by', 'mchs_note', 'neighbour_clear', 'aviation', 'air_raid', 'kinds_since') if k in a})
+    if a: st.update({k: a[k] for k in ('since', 'last', 'stale', 'source', 'source_url', 'by', 'mchs_note', 'neighbour_clear', 'aviation', 'air_raid', 'kinds_since', 'official_since') if k in a})
     if a:
         why = provisional(r, j)
         if why:
@@ -1073,6 +1073,10 @@ def alert_text(st, L, warn=None):
     out += '.'
     if st.get('provisional'): out += ' Сообщение предварительное: только пересказ в новостных каналах, возможна ошибка.' if ru else ' Provisional: seen only in news relays, it may be an error.'
     elif st.get('source') != 'official': out += ' По новостным каналам, не из официального источника.' if ru else ' From news relays, not from an official channel.'
+    for x, t in alert_kinds.official_late({**st, 'uav': 'uav' in k, 'missile': 'missile' in k}):   # 02.01: the start is the relays', the authorities spoke later
+        out += f" Власти региона объявили её в {at(t)}, до этого о ней писали новостные каналы." if ru and len(ks) == 1 else \
+               f" Власти региона объявили её ({word(x)}) в {at(t)}, до этого о ней писали новостные каналы." if ru else \
+               f" The region's authorities declared {'it' if len(ks) == 1 else word(x)} at {at(t)}; before that only news relays had reported it."
     if st.get('stale'): out += ' Подтверждений давно нет, тревога могла уже закончиться.' if ru else ' Not confirmed for hours, it may already be over.'
     return out
 

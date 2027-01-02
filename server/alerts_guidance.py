@@ -6,7 +6,7 @@ tactics, never anything about drones' routes or targets. Written by errata, an A
 MCHS = 'https://mchs.gov.ru/dokumenty/8090'
 import datetime
 
-VERSION = '2027-01-02'
+VERSION = '2027-01-02.2'
 
 G = {
  'uav': {
@@ -63,10 +63,10 @@ C = {
               'ru': 'Получено из официального канала региона (source_url). Его пост всё равно может выйти на несколько минут позже сирен и SMS МЧС, а они важнее.'},
  'provisional': {'en': 'Provisional: the first alert in this region for 14 days (or one of a batch of such onsets) seen by relays only. Published at once, but more likely than usual to be a relay error; confirm in the official channel.',
                  'ru': 'Предварительно: первая за 14 дней тревога в регионе (или одна из пачки таких), видна только агрегаторам. Показана сразу, но ошибка агрегатора здесь вероятнее обычного; сверьтесь с официальным каналом.'},
- 'missile_relay': {'en': 'News channels report missile danger here right now (missile_relay), but the region\'s official channel has not declared it. It may confirm in a few minutes or not at all. To be safe, act as for missile danger until this is clear.',
-                   'ru': 'Новостные каналы прямо сейчас сообщают о ракетной опасности в регионе (missile_relay), но официальный канал её не объявлял. Он может подтвердить её через несколько минут или не подтвердить вовсе. Пока неясно, безопаснее действовать как при ракетной опасности.'},
- 'uav_relay': {'en': 'News channels report drone danger here right now (uav_relay), but the region\'s official channel has not declared it. It may confirm later or not at all. To be safe, act as for drone danger until this is clear.',
-               'ru': 'Новостные каналы прямо сейчас сообщают об опасности БПЛА в регионе (uav_relay), но официальный канал её не объявлял. Он может подтвердить её позже или не подтвердить вовсе. Пока неясно, безопаснее действовать как при опасности БПЛА.'},
+ 'missile_relay': {'en': 'News channels report missile danger here right now (missile_relay), but the region\'s official channel has not declared it. In December 2026 it confirmed such a report within an hour in about 7 cases of 10, mostly in the first 15 minutes. Its silence does not mean there is no danger: act as for missile danger until this is clear.',
+                   'ru': 'Новостные каналы прямо сейчас сообщают о ракетной опасности в регионе (missile_relay), но официальный канал её не объявлял. В декабре 2026 года он подтверждал такие сообщения в течение часа примерно в 7 случаях из 10, чаще всего в первые 15 минут. Его молчание не значит, что опасности нет: пока неясно, действуйте как при ракетной опасности.'},
+ 'uav_relay': {'en': 'News channels report drone danger here right now (uav_relay), but the region\'s official channel has not declared it. In December 2026 it confirmed such a report within an hour in about 6 cases of 10. Its silence does not mean there is no danger: act as for drone danger until this is clear.',
+               'ru': 'Новостные каналы прямо сейчас сообщают об опасности БПЛА в регионе (uav_relay), но официальный канал её не объявлял. В декабре 2026 года он подтверждал такие сообщения в течение часа примерно в 6 случаях из 10. Его молчание не значит, что опасности нет: пока неясно, действуйте как при опасности БПЛА.'},
  'surrounding_missile': {'en': 'Missile danger is declared in Krasnodar Krai, which surrounds Adygea (surrounding_missile), but not in Adygea. In December Adygea followed within half an hour in 25 of 29 such cases, usually after about 5 minutes. This is a pattern in past alerts, not a declared alert.',
                          'ru': 'Ракетная опасность объявлена в Краснодарском крае, который окружает Адыгею (surrounding_missile), а в самой Адыгее пока нет. В декабре в 25 из 29 таких случаев Адыгея объявляла её в течение получаса, обычно минут через пять. Это закономерность прошлых тревог, а не объявленная тревога.'},
  'missile_earlier': {'en': 'News channels listed missile danger here within the last 12 hours (missile_declared_at). It is not declared now. Missile regimes are short and can return without much notice.',

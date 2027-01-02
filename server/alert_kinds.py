@@ -23,6 +23,13 @@ def one_start(a):
     t = [ts(x) for _, x in named(a) if x]
     return len(t) < 2 or max(t) - min(t) < 60
 
+def official_late(a, minutes=10):
+    """[(kind, time)]: dangers the region's own page declared at least `minutes` after the start we show, which came from news relays (Bryansk
+    1.01.2027: 14:03Z and 22:30Z). Two dangers under one shared start: we cannot tell whose start it is, so nothing is said."""
+    if a.get('source') != 'official' or (a.get('missile') and a.get('uav') and not a.get('kinds_since')): return []
+    shown = dict(named(a)); os = a.get('official_since') or {}
+    return [(k, os[k]) for k in ORDER if os.get(k) and shown.get(k) and ts(os[k]) - ts(shown[k]) >= minutes * 60]
+
 def msk(iso, now=None):
     """Moscow time; with the date when it is not today's, so an alert from two days ago does not read as this morning's."""
     m = time.gmtime(ts(iso) + 3 * 3600); n = time.gmtime((now or time.time()) + 3 * 3600)
