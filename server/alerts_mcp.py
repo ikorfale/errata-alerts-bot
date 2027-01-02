@@ -80,9 +80,9 @@ TOOLS = [
      'annotations': {'readOnlyHint': True, 'openWorldHint': False}},
     {'name': 'get_airport_restrictions', 'title': 'Closed airports in Russia now',
      'description': 'Airports where Rosaviatsia has restricted arrivals and departures now (closed, or flights by agreement only), since when, the announcement link, '
-                    'and how long past closures like it lasted. Give airport (IATA/ICAO, comma-separated) for particular ones: open, unknown (channel unreadable) and no_record '
+                    'and how long past closures like it lasted. Russian airports only. Give airport (IATA/ICAO code or name, comma-separated) for particular ones: open, unknown (channel unreadable) and no_record '
                     '(nothing announced, not the same as open) are then returned too. Not a flight status.',
-     'inputSchema': {'type': 'object', 'properties': {'airport': {'type': 'string', 'description': 'optional: IATA or ICAO codes, e.g. SVO,KZN'}, 'lang': LANG}},
+     'inputSchema': {'type': 'object', 'properties': {'airport': {'type': 'string', 'description': 'optional: IATA or ICAO codes or names, e.g. SVO,Kazan; a city name gives all its airports; Russian airports only'}, 'lang': LANG}},
      'annotations': {'readOnlyHint': True, 'openWorldHint': False}},
     {'name': 'get_crimean_bridge_status', 'title': 'Crimean Bridge road now',
      'description': 'Whether the Crimean Bridge road is open or closed by its official channel, since when, vehicles waiting for inspection on the Taman and Kerch sides, closures of the last 7 days.',

@@ -4930,7 +4930,7 @@
       "name": "airport",
       "in": "query",
       "required": false,
-      "description": "IATA or ICAO codes, comma-separated, e.g. SVO,KZN",
+      "description": "IATA or ICAO codes or names, comma-separated, e.g. SVO,Kazan; a city name gives all its airports; Russian airports only",
       "schema": {
        "type": "string"
       }
@@ -4988,7 +4988,7 @@
       "name": "airport",
       "in": "query",
       "required": false,
-      "description": "IATA or ICAO codes",
+      "description": "IATA or ICAO codes or names; Russian airports only",
       "schema": {
        "type": "string"
       }
@@ -5037,7 +5037,7 @@
       "name": "airport",
       "in": "query",
       "required": false,
-      "description": "IATA or ICAO codes",
+      "description": "IATA or ICAO codes or names; Russian airports only",
       "schema": {
        "type": "string"
       }

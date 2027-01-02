@@ -81,11 +81,28 @@ def airport(a, L=None):
     return r
 
 ORDER = {'closed': 0, 'by_agreement': 1, 'unknown': 2, 'open': 3, 'no_record': 4}
+# 02.01: a program asked for Keflavik and Gothenburg by name and was only told "unknown airport"; "Sochi" and "Vnukovo" failed the same way
+UNKNOWN = 'Only Russian airports are covered (the ones Rosaviatsia reports on). Use an IATA or ICAO code or a name, e.g. SVO, Sochi; the list: /v1/airports?all=1'
+def key(s):
+    """A typed airport name -> its lookup form: case, ё, punctuation and the word 'airport' do not matter."""
+    w = ''.join(c if c.isalnum() else ' ' for c in s.upper().replace('Ё', 'Е')).split()
+    return ' '.join({'SAINT': 'ST', 'САНКТ': 'СТ'}.get(x, x) for x in w if x not in ('AIRPORT', 'INTERNATIONAL', 'АЭРОПОРТ'))
+
+def names():
+    """Lookup form -> ids. A city gives every airport it has (Moscow: three), never one picked silently."""
+    by = {}
+    for a, i in T.AIRPORTS.items():
+        for n in (i['name_ru'], i['name_en']):
+            for k in {key(n), *map(key, n.rstrip(')').split('('))}: by.setdefault(k, []).append(a)
+    return by
+NAMES = names()
+
 def pick(q):
-    """airport=SVO,KZN -> ids, unknown ones"""
+    """airport=SVO,Kazan,Москва -> ids, unknown ones. Codes win over names."""
     w = [x.strip().upper() for x in ','.join(q.get('airport', [])).split(',') if x.strip()][:80]
     by = {**{a: a for a in T.AIRPORTS}, **{i['icao']: a for a, i in T.AIRPORTS.items() if i['icao']}, **T._KEY}
-    return [by[x] for x in w if x in by], [x for x in w if x not in by]
+    hit = {x: [by[x]] if x in by else NAMES.get(key(x), []) for x in w}
+    return list(dict.fromkeys(a for x in w for a in hit[x])), [x for x in w if not hit[x]]
 
 def rng(q, dflt):
     try: d = float(q.get('days', [dflt])[0])
@@ -96,7 +113,7 @@ def airports_api(path, q, meta, regions):
     load(); L = q.get('lang', [''])[0]; L = L if L in ('ru', 'en') else None; ok, h = fresh_air()
     if not C['m']: return 503, {'error': 'airport collector has not written yet'}
     ids, bad = pick(q)
-    if bad and not ids: return 400, {'error': 'unknown airport: ' + ','.join(bad), 'hint': 'IATA or ICAO code; the list: /v1/airports?all=1'}
+    if bad and not ids: return 400, {'error': 'unknown airport: ' + ','.join(bad), 'hint': UNKNOWN}
     base = {'docs': meta.get('docs'), 'updated': h.get('ok_at'), 'newest_post_at': h.get('newest_post_at'), 'source': 'https://t.me/' + T.AIR, 'records_from': C['first'][T.AIR], 'page': PAGE.format(L=L or 'en'), 'note': NOTE[L or 'en']}
     if bad: base['unknown_airports'] = bad
     named = [a for a in T.AIRPORTS if C['iv'].get(a)]; sel = [a for a in (ids or named) if not regions or T.AIRPORTS[a]['region'] in regions]

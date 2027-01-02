@@ -60,4 +60,13 @@ w = T.intervals([Q(1, 1, 1, 'closed'), Q(2, 2, 23, 'closed'), Q(3, 3, 3, 'open')
 w = T.intervals([Q(1, 1, 1, 'closed'), Q(2, 1, 11, 'closed'), Q(3, 1, 13, 'open')])[0]['KZN']; assert len(w) == 1 and T.closed_minutes(w) == [720.0], w
 X.C['j'] = {'health': {T.AIR: {'ok_at': z(n - dt.timedelta(hours=1))}, T.MAX: {'ok_at': z(n)}}}; assert X.airports_api('/api/v1/airports', {}, {}, set())['counts']['unknown'] == 0, 'one readable channel is enough'
 assert P('🔻Аэропорт ГЕЛЕНДЖИК 🚫 ВВЕДЕНЫ дополнительные временные ограничения* на прием и выпуск воздушных судов.')['state'] == 'closed'   # MAX wording
+# 02.01: airports by name, in both languages; foreign ones are refused with the reason
+K = lambda x: X.pick({'airport': [x]})
+for x, want in {'SVO': ['SVO'], 'uuww': ['VKO'], 'Vnukovo': ['VKO'], 'внуково': ['VKO'], 'Sochi': ['AER'], 'Saint Petersburg': ['LED'], 'St. Petersburg': ['LED'], 'Санкт-Петербург': ['LED'], 'Moscow (Vnukovo)': ['VKO'], 'Kazan International Airport': ['KZN'],
+                'Mineralnye Vody': ['MRV'], 'Толмачево': ['OVB'], 'Толмачёво': ['OVB'], 'SVO,Sochi,SVO': ['SVO', 'AER']}.items(): assert K(x) == (want, []), (x, K(x))
+assert sorted(K('Moscow')[0]) == sorted(K('Москва')[0]) == ['DME', 'SVO', 'VKO'], K('Moscow')
+assert K('Keflavik') == ([], ['KEFLAVIK']) and K('airport') == ([], ['AIRPORT']) and K('KZN,Keflavik') == (['KZN'], ['KEFLAVIK']) and K('') == ([], [])
+assert all(k and k not in X.T.AIRPORTS or v == [k] for k, v in X.NAMES.items()), 'a name must never shadow another airport\'s code'
+assert [k for k, v in X.NAMES.items() if len(set(v)) > 1] and all(len(set(v)) == 1 or k in ('MOSCOW', 'МОСКВА') for k, v in X.NAMES.items()), {k: v for k, v in X.NAMES.items() if len(set(v)) > 1}
+r = X.airports_api('/api/v1/airports', {'airport': ['Keflavik']}, {}, set()); assert r[0] == 400 and 'Only Russian' in r[1]['hint']
 print('ok transport')
