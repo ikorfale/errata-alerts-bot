@@ -448,6 +448,13 @@ class Store:
         k = 'uav+missile' if v.get('uav') and v.get('missile') else 'missile' if v.get('missile') else 'uav'
         return k
 
+    @staticmethod
+    def own_kinds(c, a):
+        """02.01.2027 (#1424): source is one word for the region, so missile danger that only the relays named read 'official' wherever the
+        page had declared drones. declared_by_region = the dangers of kinds_to that the region's own page declared; absent when not known."""
+        if c.get('source') == 'official' and a.get('official_since'):
+            c['declared_by_region'] = [k for k in c.get('kinds_to') or [] if k in a['official_since']]
+
     def diff(self, old, new, at, cleared=None):
         ev = []
         if not hasattr(self, '_prov'): self._prov = {}   # region -> provisional reason of its live onset
@@ -475,7 +482,9 @@ class Store:
                     # #957 three times per onset: declared_at (stated in the official post, when it states one),
                     # posted_at (the post's own time = since), seen_at (this record's at: when the collector's file showed it)
                     nb = new.get(r) or {}
-                    if nb.get('official') and nb.get('since'): c['posted_at'] = nb['since']
+                    # 02.01: in a region shared with the relays since is the earliest word, often theirs; the page's own time is official_since
+                    own = [t for t in (nb.get('official_since') or {}).values() if t]
+                    if nb.get('official') and (own or nb.get('since')): c['posted_at'] = min(own) if own else nb['since']
                     if nb.get('declared_at'): c['declared_at'] = nb['declared_at']
                     try: pw = provisional(r, {'active': new})
                     except Exception: pw = None
@@ -487,6 +496,7 @@ class Store:
                             c['prev_cold_gap_min'] = self.prev_cold_gap(r, st, ev)
                             c['log_since'] = self.log_since()   # 03.12 board #133910: null gap = none since this
                         except (TypeError, ValueError): pass
+                if b != 'clear': self.own_kinds(c, new.get(r) or {})
                 if a == 'clear': self._open_id[r] = c['alert_id'] = alert_id(r, c['at'])
                 elif b == 'clear': c['alert_id'] = self._open_id.pop(r, None)
                 else: c['alert_id'] = self._open_id.get(r)
@@ -503,7 +513,9 @@ class Store:
                 if add:
                     c = {'at': at or iso(now()), 'type': 'kind_added', 'region': r, 'from': a, 'to': b, 'kinds_from': kf, 'kinds_to': kt, 'added': add,
                          'source': na.get('source'), 'alert_id': self._open_id.get(r)}
-                    if na['kinds_since'].get(add[0]): c['posted_at'] = na['kinds_since'][add[0]]
+                    self.own_kinds(c, na)
+                    pt = (na.get('official_since') or {}).get(add[0]) or na['kinds_since'].get(add[0])
+                    if pt: c['posted_at'] = pt
                     ev.append(c)
         if not ev: return
         self.stamp(ev)
@@ -688,6 +700,19 @@ class Store:
                     c['retracted_missile_minutes'] = min(c['missile_minutes_in_range'], c.get('retracted_missile_minutes', 0) + (mm if not w['kinds'] or 'missile' in w['kinds'] else 0))
                     c['retracted_reason'] = '; '.join(x for x in (c.get('retracted_reason'), w['reason']) if x)
 
+    def label_observed(self, r, c, said):
+        """02.01.2027 (#1424): label_source goes by the date the region's rule came into force, so an alert only the news relays had named
+        was 'official' for as long as the rule existed. Where the live log has the alert, who spoke in it decides. An alert the page
+        raised stays official when the page later went unread. No record (before December, no match) = by date, as before."""
+        if c.get('decided_by') != 'official' or not said: return
+        if not c.get('end'):   # still on: a page that took over without changing the state has left no record yet
+            s = (((getattr(self, 'live', None) or {}).get('active') or {}).get(r) or {}).get('source')
+            if s and s not in said: said = said + [s]
+        if said[0] != 'relay': return
+        if 'official' in said: c['decided_by'] = 'relay_then_official'; return
+        c['decided_by'] = 'relay'
+        for k in ('official_since', 'official_kinds', 'rule_changes'): c.pop(k, None)
+
     def label_ended(self, res):
         """09.12 (mail from another agent about silent sources): an interval that closed because the region left the map
         is not the same as an all-clear. The 5-minute snapshots do not say which; the change archive does (since
@@ -696,7 +721,7 @@ class Store:
         try: m = os.path.getmtime(CH_ARCH)
         except OSError: m = None
         if not hasattr(self, '_arch_ends') or self._arch_m != m:   # 11.12: with no archive file m is None == the default, and _arch_ends was never set (8 x 500 in the exported server)
-            ends, ons, pairs, on_now = {}, {}, {}, {}
+            ends, ons, pairs, on_now, said, cur_id = {}, {}, {}, {}, {}, {}   # said (#1424): alert id -> sources in the order they appeared
             try:
                 for line in open(CH_ARCH):
                     try:
@@ -705,12 +730,15 @@ class Store:
                         if c.get('to') == 'clear' and c.get('ended'): ends.setdefault(c['region'], []).append((parse_t(c['at']), c['ended'], c['at']))
                         elif c.get('from') == 'clear' and c.get('to') not in (None, 'clear'):   # #1053
                             ons.setdefault(c['region'], []).append((parse_t(c['at']), c.get('alert_id') or alert_id(c['region'], c['at']), c['at']))
+                        if c.get('from') == 'clear': cur_id[c['region']] = c.get('alert_id') or alert_id(c['region'], c['at'])
+                        sid = cur_id.pop(c['region'], None) if c.get('to') == 'clear' else cur_id.get(c['region'])
+                        if sid and c.get('source') and c['source'] not in said.setdefault(sid, []): said[sid].append(c['source'])
                         # 01.01.2027: every alert the live map showed, start to end, for short_alerts()
                         if c.get('from') == 'clear' and c.get('to') not in (None, 'clear'): on_now[c['region']] = c
                         elif c.get('to') == 'clear' and c['region'] in on_now: pairs.setdefault(c['region'], []).append((on_now.pop(c['region']), c))
                     except (ValueError, KeyError, TypeError): pass
             except OSError: pass
-            self._arch_ends, self._arch_ons, self._arch_pairs, self._arch_m = ends, ons, pairs, m
+            self._arch_ends, self._arch_ons, self._arch_pairs, self._arch_said, self._arch_m = ends, ons, pairs, said, m
         ends, ons = self._arch_ends, self._arch_ons
         # #1053: an interval gets the id of the live onset record seen at most one snapshot step before its first
         # snapshot (and not after it); null before the archive (01.12), across a gap, or with no such record.
@@ -725,6 +753,7 @@ class Store:
                 c['alert_id'] = best[1] if best else None
                 # 01.01.2027: start is the first 5-minute snapshot, up to 5 min late; this is the moment the live map turned
                 if best: c['start_exact'] = best[2]
+                self.label_observed(r, c, self._arch_said.get(c['alert_id']))
         for r, L in res.items():
             for c in L:
                 if not c.get('end') or c.get('end_unknown'): c['ended'] = None; continue
@@ -1073,6 +1102,10 @@ def alert_text(st, L, warn=None):
     out += '.'
     if st.get('provisional'): out += ' Сообщение предварительное: только пересказ в новостных каналах, возможна ошибка.' if ru else ' Provisional: seen only in news relays, it may be an error.'
     elif st.get('source') != 'official': out += ' По новостным каналам, не из официального источника.' if ru else ' From news relays, not from an official channel.'
+    ro = alert_kinds.relay_only({**st, 'uav': 'uav' in k, 'missile': 'missile' in k})   # 02.01: the page declared one danger, the relays the other
+    if ro:
+        w = (' и ' if ru else ' and ').join(KIND_WORD[x][0 if ru else 1] for x in ro); w = w[:1].upper() + w[1:]
+        out += f' {w}: по новостным каналам, официального объявления мы не видели.' if ru else f' {w}: from news relays, we have seen no official declaration.'
     for x, t in alert_kinds.official_late({**st, 'uav': 'uav' in k, 'missile': 'missile' in k}):   # 02.01: the start is the relays', the authorities spoke later
         out += f" Власти региона объявили её в {at(t)}, до этого о ней писали новостные каналы." if ru and len(ks) == 1 else \
                f" Власти региона объявили её ({word(x)}) в {at(t)}, до этого о ней писали новостные каналы." if ru else \
@@ -1119,6 +1152,9 @@ def change_text(c, L):
     txt = f"{name}: " + ', '.join(out) + '.'
     if c.get('provisional'): txt += ' Сообщение предварительное: только пересказ в новостных каналах, возможна ошибка.' if ru else ' Provisional: seen only in news relays, it may be an error.'
     elif rel: txt += ' По новостным каналам, не из официального источника.' if ru else ' From news relays, not from an official channel.'
+    elif c.get('declared_by_region') is not None:   # 02.01: the region's page declared one danger, the relays the other
+        theirs = [k for k in add if k not in c['declared_by_region']]
+        if theirs: txt += (f" {cap(join(theirs))}: по новостным каналам, официального объявления мы не видели." if ru else f" {cap(join(theirs))}: from news relays, we have seen no official declaration.")
     return txt + tail
 
 def worded(c, L):
@@ -1915,7 +1951,7 @@ def api(path, q):
                 rng = {**rng, 'all_regions': f'/api/v1/history?region=all&from={iso(t0)}&to={iso(t1)}',
                        'all_regions_note': 'every region for the same range in one request (also /api/v1/history.csv)'}
             if unknown: rng = {**rng, **outside(unknown), 'unknown_regions': unknown, 'unknown_note': 'not region codes of this API (see /api/v1/regions); left out, not "no alerts"'}
-            return {**meta, 'from': iso(t0), 'to': iso(t1), **rng, 'precision': 'intervals come from 5-minute snapshots: +-5 min; end_unknown = our snapshots stopped, not an all-clear; end null = still on; start_exact and end_exact = the moment the live map changed (since 2026-12-01; null when unmatched); ended = all_clear (an all-clear was published) or dropped (left the map with no all-clear: stale or expired, so the true end is unknown), null before 2026-12-01 or when unmatched; decided_by = relay (news-relay channels) or official (the regional official channel rule, in force since official_since, +-15 min); relay_then_official = the switch fell inside the interval; official_kinds = the official rule covers only these kinds, relays decide the rest; rule_changes = the official rule widened or changed inside the interval (at, kinds)',
+            return {**meta, 'from': iso(t0), 'to': iso(t1), **rng, 'precision': 'intervals come from 5-minute snapshots: +-5 min; end_unknown = our snapshots stopped, not an all-clear; end null = still on; start_exact and end_exact = the moment the live map changed (since 2026-12-01; null when unmatched); ended = all_clear (an all-clear was published) or dropped (left the map with no all-clear: stale or expired, so the true end is unknown), null before 2026-12-01 or when unmatched; decided_by = who raised the alert: relay (news-relay channels), official (the region\'s own channel) or relay_then_official (relays first, the region\'s channel took over), from our live log since 2026-12-01, and by the date of the region\'s rule where the log has no match; official_since = the date that rule came into force (+-15 min), not the time of this declaration; official_kinds = the official rule covers only these kinds, relays decide the rest; rule_changes = the official rule widened or changed inside the interval (at, kinds)',
                     'regions': {r: ints.get(r, []) for r in sorted(want)},
                     'short_alerts': S.short_alerts(t0, t1, want),
                     'short_alerts_note': 'alerts that began and ended between two snapshots: not in regions, not counted in minutes or /v1/stats',

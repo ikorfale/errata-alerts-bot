@@ -30,6 +30,13 @@ def official_late(a, minutes=10):
     shown = dict(named(a)); os = a.get('official_since') or {}
     return [(k, os[k]) for k in ORDER if os.get(k) and shown.get(k) and ts(os[k]) - ts(shown[k]) >= minutes * 60]
 
+def relay_only(a):
+    """Dangers only the news relays named in a region whose own page declared another one (02.01.2027, #1424): source says 'official' for the
+    whole region. Nothing when we cannot tell (no official_since or no kinds_since)."""
+    os = a.get('official_since') or {}
+    if a.get('source') != 'official' or not os or not a.get('kinds_since'): return []
+    return [k for k in names(a) if k not in os]
+
 def msk(iso, now=None):
     """Moscow time; with the date when it is not today's, so an alert from two days ago does not read as this morning's."""
     m = time.gmtime(ts(iso) + 3 * 3600); n = time.gmtime((now or time.time()) + 3 * 3600)

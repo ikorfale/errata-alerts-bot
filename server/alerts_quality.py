@@ -40,6 +40,7 @@ def build(store, days=7, now_utc=None, arch=ARCH):
                                          'onsets': 0, 'all_clear': 0, 'dropped': 0, 'ended_stale': 0, 'stale_dropped': 0, 'retractions': 0,
                                          '_lag_on': [], '_lag_off': []})
     # 1. hours and who decided them
+    off = {}   # 02.01: only intervals counted as official can give their dark minutes to the relays
     for r, L in ints.items():
         x = reg(r)
         for c in L:
@@ -47,10 +48,12 @@ def build(store, days=7, now_utc=None, arch=ARCH):
             x[{'official': 'official_min', 'relay': 'relay_min'}.get(c.get('decided_by'), 'mixed_min')] += m
             if c.get('end_unknown'): x['gap_ends'] += 1
             s = max(_p(c['start']), t0); e = min(_p(c['end']) if c.get('end') else now_utc, now_utc)
+            if c.get('decided_by') == 'official': off.setdefault(r, []).append((s, e))
             for w in kb:
                 if r in w['regions']:
                     x['retracted_min'] += _overlap(s, e, _p(w['from_utc']), _p(w['to_utc']))
     # 2. per-tick stale and dark minutes (step to the next snapshot, capped at the gap rule)
+    moved = {}
     for i, (t, a) in enumerate(rows):
         if t < t0 or t > now_utc: continue
         nt = rows[i + 1][0] if i + 1 < len(rows) else now_utc
@@ -59,9 +62,10 @@ def build(store, days=7, now_utc=None, arch=ARCH):
             if isinstance(s, str) and s.endswith('*'): reg(r)['stale_min'] += m
         for r in dark.get(t, ()):
             reg(r)['dark_min'] += m
-            if r in a: reg(r)['dark_alert_min'] += m   # on while its official channel was unread: relays decided this
-    for x in R.values():   # decided_by is by rule date, not observed; dark ticks move from official to relay
-        mv = min(x['dark_alert_min'], x['official_min']); x['official_min'] -= mv; x['relay_min'] += mv
+            if r in a: reg(r)['dark_alert_min'] += m
+            if r in a and any(s <= t < e for s, e in off.get(r, ())): moved[r] = moved.get(r, 0) + m   # on while its official channel was unread: relays decided this
+    for r, x in R.items():   # dark ticks inside an alert the page raised move from official to relay
+        mv = min(moved.get(r, 0), x['official_min']); x['official_min'] -= mv; x['relay_min'] += mv
     # 3. the change archive: onsets, how alerts ended, lags
     ch_from = None
     try:
