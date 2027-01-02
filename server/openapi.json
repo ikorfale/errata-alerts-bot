@@ -625,6 +625,12 @@
                "null"
               ]
              },
+             "missile_ended_at": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
              "guidance": {
               "type": [
                "object",
@@ -1266,6 +1272,12 @@
            ]
           },
           "missile_declared_at": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "missile_ended_at": {
            "type": [
             "string",
             "null"

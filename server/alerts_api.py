@@ -909,6 +909,20 @@ def log_provisional(r, since, why):
             f.write(json.dumps({'at': iso(now()), 'region': r, 'since': since, 'reason': why}) + '\n')
     except OSError: pass
 
+def missile_ended(r, declared):
+    """When the missile danger declared at `declared` was called off, else None. From the change log (48 h; missile_recent keeps 12 h): a full end
+    counts only with an all-clear (its own time), a missile part that ended before the rest counts at the moment our map showed it
+    (240 of 240 since 1 Dec ended within 256 min, the silence timeout is 6 h: tmp/mend.py). Dropped for silence, or records that disagree: say nothing."""
+    for c in reversed(S.changes):
+        if c.get('region') != r or c.get('type'): continue
+        f, t = 'missile' in (c.get('from') or ''), 'missile' in (c.get('to') or '')
+        if not f and not t: continue
+        if t or (c.get('to') == 'clear' and c.get('ended') != 'all_clear'): return None
+        e = c.get('cleared_at') or c['at']
+        try: return e if parse_t(e) >= parse_t(declared) else None
+        except (TypeError, ValueError): return None
+    return None
+
 def region_state(r, j):
     a = (j.get('active') or {}).get(r)
     st = {'region': r, 'state': Store.kind(a)}
@@ -924,6 +938,8 @@ def region_state(r, j):
     if c and cb and not a: st['all_clear_from'] = cb
     m = (j.get('missile_recent') or {}).get(r)
     if m: st['missile_declared_at'] = m
+    me = missile_ended(r, m) if m and 'missile' not in st['state'] else None   # 02.01: five of ten regions under alert carried only the declaration, as if it were still on
+    if me: st['missile_ended_at'] = me
     mr = (j.get('missile_relay') or {}).get(r)   # 22.12: >= 2 relays declare missile danger now, the official channel has not
     if mr: st['missile_relay'] = mr
     ur = (j.get('uav_relay') or {}).get(r)   # 28.12: the same for UAV danger
